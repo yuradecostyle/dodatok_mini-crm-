@@ -377,3 +377,12 @@ img { max-width: 100%; }
 /* ---------- Дні тижня ---------- */
 .tog.days button { flex: 1 0 12%; padding: 10px 2px; }
 .seg button { font-size: 13px; }
+
+/* ---------- Валюти ---------- */
+.approx { display: block; font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0; }
+.kpi .val .approx { font-size: 12px; }
+
+/* ---------- Додаткові поля форми («Детальніше») ---------- */
+#sf .adv { display: none; }
+#sf.show-adv .adv { display: block; }
+#sf.show-adv .frow.adv { display: grid; }

@@ -71,12 +71,12 @@ class SendReminders extends Command
             Settlement::whereDate('due_date', '<=', $today)->where('closed', false)
                 ->where(fn ($q) => $q->whereNull('notified_on')->orWhereDate('notified_on', '<', $today))
                 ->get()->each(function (Settlement $s) use ($today, &$sent) {
-                    $paid = (float) $s->payments()->sum('amount');
-                    if ($paid + 0.009 >= $s->amount) {
+                    $paid = (float) $s->payments()->sum('amount_uah');
+                    if ($paid + 0.009 >= (float) $s->amount_uah) {
                         return;
                     }
-                    $left = number_format($s->amount - $paid, 0, ',', ' ');
-                    $cur = ['UAH' => '₴', 'USD' => '$', 'EUR' => '€'][Setting::get('currency', 'UAH')] ?? '₴';
+                    $left = number_format((float) $s->amount_uah - $paid, 0, ',', ' ');
+                    $cur = '₴';
                     $sent += Push::send([
                         'title' => ($s->direction === 'payable' ? '💸 Оплатити: ' : '💰 Отримати: ').($s->counterparty ?: $s->title),
                         'body' => $s->title.' · залишок '.$left.' '.$cur,
@@ -92,7 +92,7 @@ class SendReminders extends Command
                 ->get()->each(function (Utility $u) use ($today, &$sent) {
                     $sent += Push::send([
                         'title' => '🏠 Сплатити: '.$u->service,
-                        'body' => 'За '.$u->period.' · '.number_format($u->amount, 2, ',', ' ').' '.(['UAH' => '₴', 'USD' => '$', 'EUR' => '€'][Setting::get('currency', 'UAH')] ?? '₴'),
+                        'body' => 'За '.$u->period.' · '.number_format($u->amount, 2, ',', ' ').' ₴',
                         'tag' => 'utility-'.$u->id,
                         'url' => '/?tab=finance&sub=due',
                     ]) > 0 ? 1 : 0;

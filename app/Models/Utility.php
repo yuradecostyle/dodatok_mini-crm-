@@ -2,21 +2,34 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasMoney;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Utility extends Model
 {
+    use HasMoney;
+
     protected $guarded = ['id', 'created_at', 'updated_at', 'notified_on'];
 
     protected $hidden = ['notified_on'];
 
     protected function casts(): array
     {
-        return [
+        return $this->moneyCasts() + [
             'meter_prev' => 'float', 'meter_curr' => 'float', 'tariff' => 'float', 'amount' => 'float',
             'paid' => 'boolean', 'due_date' => 'date:Y-m-d', 'paid_date' => 'date:Y-m-d',
         ];
+    }
+
+    public function moneyDateField(): string
+    {
+        return 'paid_date';
+    }
+
+    public function moneyDate()
+    {
+        return $this->paid_date ?: $this->period.'-01';
     }
 
     public function transaction(): HasOne
@@ -44,7 +57,7 @@ class Utility extends Model
             if ($u->paid && $u->amount > 0) {
                 $data = [
                     'type' => 'expense', 'scope' => 'home', 'kind' => 'utility',
-                    'category' => 'Комунальні', 'amount' => $u->amount,
+                    'category' => 'Комунальні', 'amount' => $u->amount, 'currency' => 'UAH',
                     'date' => $u->paid_date?->format('Y-m-d') ?? now()->toDateString(),
                     'note' => $u->service.' · '.$u->period,
                 ];

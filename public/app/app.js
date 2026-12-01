@@ -83,7 +83,16 @@ const money = (n, sign = false) => {
   const s = Math.abs(v).toLocaleString('uk-UA', { maximumFractionDigits: 2 });
   return (v < 0 ? '−' : sign && v > 0 ? '+' : '') + s + ' ' + curSym();
 };
-const curSym = () => CUR[S?.settings?.currency] || '₴';
+const baseCode = () => S?.settings?.currency || 'USD';
+const curSym = () => CUR[baseCode()] || '$';
+/** Сума запису в обліковій валюті (перерахована сервером за курсом НБУ на дату). */
+const B = (x) => { const v = x?.['amount_' + baseCode().toLowerCase()]; return v == null ? Number(x?.amount) || 0 : Number(v); };
+const fmtNum = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 });
+const moneyC = (n, code) => `${fmtNum(n)} ${CUR[code] || '₴'}`;
+/** Оригінальна сума з валютою + «≈» в обліковій, якщо валюта інша. */
+const moneyX = (x) => { const c = x.currency || 'UAH'; const o = moneyC(x.amount, c); return c === baseCode() ? o : `${o}<small class="approx">≈ ${money(B(x))}</small>`; };
+const CUR_FIELD = () => ({ name: 'currency', label: 'Валюта суми', type: 'toggle', options: { UAH: '₴ Гривня', USD: '$ Долар', EUR: '€ Євро' }, after: S.fx ? `<p class="hint" style="margin:6px 0 0">Курс НБУ: $1 = ${fmtNum(S.fx.USD)} ₴ · €1 = ${fmtNum(S.fx.EUR)} ₴. Звіти ведуться в ${CUR_LABEL[baseCode()]}.</p>` : '' });
+const entryCur = () => S?.settings?.entry_currency || 'UAH';
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const ls = {
   get: (k, d) => { try { const v = localStorage.getItem('mc.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -119,7 +128,7 @@ async function api(method, url, body) {
   return data;
 }
 
-let S = { settings: { currency: 'UAH' }, categories: [], routines: [], counterparties: [], sources: [], leads: [], projects: [], tasks: [], settlements: [], utilities: [], transactions: [] };
+let S = { settings: { currency: 'USD', entry_currency: 'UAH' }, fx: null, categories: [], routines: [], counterparties: [], sources: [], leads: [], projects: [], tasks: [], settlements: [], utilities: [], transactions: [] };
 async function refresh() { S = await api('GET', '/api/state'); render(); }
 async function create(res, data, { reload = false } = {}) {
   const it = await api('POST', `/api/${res}`, data);
@@ -309,14 +318,16 @@ function openForm(opts) {
         (f.party ? `<div class="sugg hidden" data-sugg="${f.name}"></div>` : '');
     }
     if (f.mic) input = `<div class="with-mic">${input}<button type="button" class="mic" data-mic-for="${f.name}" aria-label="Надиктувати">🎤</button></div>`;
-    return `<div class="f" data-field="${f.name}"><label>${esc(f.label)}</label>${input}${f.after || ''}</div>`;
+    return `<div class="f ${f.adv ? 'adv' : ''}" data-field="${f.name}"><label>${esc(f.label)}</label>${input}${f.after || ''}</div>`;
   };
   let body = '';
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
-    if (f.half && fields[i + 1]?.half) { body += `<div class="frow">${field(f)}${field(fields[i + 1])}</div>`; i++; } else body += field(f);
+    if (f.half && fields[i + 1]?.half) { body += `<div class="frow ${f.adv ? 'adv' : ''}">${field(f)}${field(fields[i + 1])}</div>`; i++; } else body += field(f);
   }
-  openSheet(`<h2>${esc(title)}</h2><form id="sf" novalidate>${body}${extra}
+  const hasAdv = fields.some((f) => f.adv);
+  openSheet(`<h2>${esc(title)}</h2><form id="sf" class="${hasAdv && !opts.showAdv ? '' : 'show-adv'}" novalidate>${body}${extra}
+    ${hasAdv && !opts.showAdv ? '<button type="button" class="link" id="advBtn" style="margin:2px 0 6px">▾ Детальніше: етап, сума, нагадування, нотатки</button>' : ''}
     <button class="btn" type="submit">${esc(submit)}</button>
     ${onDelete ? '<button class="btn danger" type="button" id="sfDel">Видалити</button>' : ''}</form>`, (root) => {
     const form = $('#sf', root);
@@ -364,6 +375,7 @@ function openForm(opts) {
     });
     if (onDelete) $('#sfDel', root).addEventListener('click', async () => { if (confirm('Видалити?')) { try { await onDelete(); } catch { return; } back(); toast('Видалено'); } });
     saved = read;
+    $('#advBtn', root)?.addEventListener('click', (e) => { form.classList.add('show-adv'); e.target.remove(); });
     $$('[data-sugg]', root).forEach((box) => bindPartySuggest(root.querySelector(`input[name="${box.dataset.sugg}"]`), box));
     $$('[data-mic-for]', root).forEach((b) => b.addEventListener('click', () => {
       const el = root.querySelector(`[name="${b.dataset.micFor}"]`);
@@ -375,7 +387,8 @@ function openForm(opts) {
     reopen: () => {
       const cur = saved ? saved() : {};
       if (pendingCat) { cur.category = pendingCat; pendingCat = null; }
-      rebuild ? rebuild(cur) : openForm({ ...opts, values: { ...values, ...cur } });
+      const adv = $('#sf')?.classList.contains('show-adv');
+      rebuild ? rebuild(cur) : openForm({ ...opts, values: { ...values, ...cur }, showAdv: opts.showAdv || adv });
     }
   });
 }
@@ -384,9 +397,9 @@ function openForm(opts) {
 const inPeriod = (tx, key) => tx.date.startsWith(key);
 /* Інвестиції — це не дохід і не витрата: рахуються окремо */
 const operating = (tx) => tx.kind !== 'investment';
-function settlementPaid(s) { return sum(S.transactions.filter((t) => t.settlement_id === s.id).map((t) => t.amount)); }
+function settlementPaid(s) { return sum(S.transactions.filter((t) => t.settlement_id === s.id).map(B)); }
 function outstanding(dir) {
-  return sum(S.settlements.filter((s) => s.direction === dir && !s.closed).map((s) => Math.max(0, s.amount - settlementPaid(s))));
+  return sum(S.settlements.filter((s) => s.direction === dir && !s.closed).map((s) => Math.max(0, B(s) - settlementPaid(s))));
 }
 /* ---------- Статті витрат і доходів (редагований список) ---------- */
 let pendingCat = null;
@@ -572,7 +585,7 @@ function txHtml(x) {
   return `<div class="item click" data-tx="${x.id}">
     <div class="ico" style="${sc ? `background:color-mix(in srgb, ${sc.color} 15%, transparent)` : inc ? 'background:var(--green-soft)' : ''}">${icon}</div>
     <div class="grow"><div class="t">${x.recurring ? '🔁 ' : ''}${esc(x.category)}</div><div class="s">${esc(sub)}</div></div>
-    <div class="end"><div class="amt ${inc ? 'plus' : 'minus'}">${inc ? '+' : '−'}${money(x.amount)}</div>${sc ? `<div class="s">${sc.icon} ${sc.label}</div>` : ''}</div>
+    <div class="end"><div class="amt ${inc ? 'plus' : 'minus'}">${inc ? '+' : '−'}${moneyX(x)}</div>${sc ? `<div class="s">${sc.icon} ${sc.label}</div>` : ''}</div>
   </div>`;
 }
 
@@ -582,10 +595,10 @@ function txHtml(x) {
 function dueItems() {
   const items = [];
   S.settlements.filter((x) => x.direction === 'payable' && !x.closed).forEach((x) => {
-    const left = x.amount - settlementPaid(x);
-    if (left > 0.009) items.push({ key: 'set:' + x.id, icon: '📦', title: x.title, who: x.counterparty, amount: left, due: x.due_date, scope: x.scope, category: x.category, partial: left < x.amount });
+    const left = B(x) - settlementPaid(x);
+    if (left > 0.009) items.push({ key: 'set:' + x.id, icon: '📦', title: x.title, who: x.counterparty, amount: left, due: x.due_date, scope: x.scope, category: x.category, partial: left < B(x) - 0.009 });
   });
-  S.utilities.filter((u) => !u.paid && u.amount > 0).forEach((u) => items.push({ key: 'util:' + u.id, icon: (UTIL.find((z) => z.name === u.service) || {}).icon || '💡', title: `${u.service} · ${monthTitle(u.period)}`, who: 'Комуналка', amount: u.amount, due: u.due_date, scope: 'home', category: 'Комунальні' }));
+  S.utilities.filter((u) => !u.paid && u.amount > 0).forEach((u) => items.push({ key: 'util:' + u.id, icon: (UTIL.find((z) => z.name === u.service) || {}).icon || '💡', title: `${u.service} · ${monthTitle(u.period)}`, who: 'Комуналка', amount: B(u), due: u.due_date, scope: 'home', category: 'Комунальні' }));
   // Постійні витрати минулого місяця, які цього місяця ще не сплачено
   const mk = monthKey(); const prev = shiftMonth(mk, -1);
   const keyOf = (x) => [x.scope, x.category, (x.counterparty || '').toLowerCase(), (x.note || '').toLowerCase()].join('|');
@@ -593,10 +606,13 @@ function dueItems() {
   const seen = new Set();
   S.transactions.filter((x) => x.type === 'expense' && x.recurring && x.date.startsWith(prev)).forEach((x) => {
     const k = keyOf(x); if (paidNow.has(k) || seen.has(k)) return; seen.add(k);
-    items.push({ key: 'rec:' + x.id, icon: '🔁', title: x.note || x.category, who: x.counterparty, amount: x.amount, due: `${mk}-${pad(Math.min(+x.date.slice(8, 10), 28))}`, scope: x.scope, category: x.category, recurring: true });
+    items.push({ key: 'rec:' + x.id, icon: '🔁', title: x.note || x.category, who: x.counterparty, amount: B(x), due: `${mk}-${pad(Math.min(+x.date.slice(8, 10), 28))}`, scope: x.scope, category: x.category, recurring: true });
   });
   return items.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
 }
+
+/* Залишок в обліковій валюті → у валюті документа */
+const inOrig = (x, baseLeft) => { const k = B(x) ? x.amount / B(x) : 1; return Math.round(baseLeft * k * 100) / 100; };
 
 function dueHtml(i) {
   const t = today(); const late = i.due && i.due < t; const sc = SCOPES[i.scope];
@@ -636,15 +652,15 @@ function openDue(key) {
 async function payDue(key) {
   const [kind, id] = key.split(':');
   if (kind === 'set') {
-    const x = byId('settlements', id); const left = Math.max(0, x.amount - settlementPaid(x));
-    editTx(null, { type: 'expense', scope: x.scope || 'production', category: x.category || 'Оплата постачальнику', counterparty: x.counterparty || '', amount: left, note: x.title, settlement_id: x.id, kind: 'supplier' });
+    const x = byId('settlements', id); const left = Math.max(0, B(x) - settlementPaid(x));
+    editTx(null, { type: 'expense', scope: x.scope || 'production', category: x.category || 'Оплата постачальнику', counterparty: x.counterparty || '', amount: inOrig(x, left), currency: x.currency || 'UAH', note: x.title, settlement_id: x.id, kind: 'supplier' });
   } else if (kind === 'util') {
     const u = byId('utilities', id);
     await update('utilities', u, { paid: true }, { reload: true });
     toast('Оплачено — додано у витрати «Дім»');
   } else {
     const x = byId('transactions', id);
-    editTx(null, { type: 'expense', scope: x.scope, category: x.category, counterparty: x.counterparty || '', amount: x.amount, note: x.note || '', recurring: true, project_id: x.project_id || '' });
+    editTx(null, { type: 'expense', scope: x.scope, category: x.category, counterparty: x.counterparty || '', amount: x.amount, currency: x.currency || 'UAH', note: x.note || '', recurring: true, project_id: x.project_id || '' });
   }
 }
 
@@ -653,29 +669,29 @@ function finSpent() {
   const f = ui.spentScope;
   const all = S.transactions.filter((x) => inPeriod(x, ui.month) && x.type === 'expense' && operating(x));
   const list = f === 'all' ? all : all.filter((x) => x.scope === f);
-  const total = sum(list.map((x) => x.amount));
+  const total = sum(list.map(B));
   const chips = [['all', 'Усі'], ...Object.entries(SCOPES).map(([k, sc]) => [k, `${sc.icon} ${sc.label}`])];
   let breakdown = '';
   if (f === 'all') {
-    const rows = Object.entries(SCOPES).map(([k, sc]) => ({ k, sc, a: sum(all.filter((x) => x.scope === k).map((x) => x.amount)) })).filter((r) => r.a);
+    const rows = Object.entries(SCOPES).map(([k, sc]) => ({ k, sc, a: sum(all.filter((x) => x.scope === k).map(B)) })).filter((r) => r.a);
     const mx = Math.max(...rows.map((r) => r.a), 1);
     breakdown = rows.length ? `<div class="card">${rows.map((r) => `<div class="bar-row drill" data-ss="${r.k}"><div class="top"><span>${r.sc.icon} ${r.sc.label}</span><b>${money(r.a)} <span class="chev">›</span></b></div><div class="bar"><i style="width:${(r.a / mx) * 100}%;background:${r.sc.color}"></i></div></div>`).join('')}</div>` : '';
   } else {
-    const cats = {}; list.forEach((x) => { cats[x.category] = (cats[x.category] || 0) + x.amount; });
+    const cats = {}; list.forEach((x) => { cats[x.category] = (cats[x.category] || 0) + B(x); });
     const rows = Object.entries(cats).sort((a, b) => b[1] - a[1]); const mx = Math.max(...rows.map((r) => r[1]), 1);
     breakdown = rows.length ? `<div class="card"><h3>За статтями</h3>${rows.map(([c, a]) => `<div class="bar-row drill" data-drill='${esc(JSON.stringify({ t: 'scope', scope: f, cat: c }))}'><div class="top"><span>${CAT_ICON[c] || '•'} ${esc(c)}</span><b>${money(a)} <span class="chev">›</span></b></div><div class="bar"><i style="width:${(a / mx) * 100}%;background:${SCOPES[f].color}"></i></div></div>`).join('')}</div>` : '';
     if (f === 'salary') {
-      const by = {}; list.forEach((x) => { const k = `${x.category}|${x.counterparty || '—'}`; by[k] = (by[k] || 0) + x.amount; });
+      const by = {}; list.forEach((x) => { const k = `${x.category}|${x.counterparty || '—'}`; by[k] = (by[k] || 0) + B(x); });
       breakdown += `<div class="card"><h3>👷 Кому виплачено</h3>${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, a]) => { const [cat, who] = k.split('|'); return `<div class="row" style="justify-content:space-between;padding:5px 0"><span>${CAT_ICON[cat] || '•'} ${esc(cat)} · <b>${esc(who)}</b></span><b>${money(a)}</b></div>`; }).join('') || '<div class="muted small">Немає виплат</div>'}</div>`;
     }
   }
   const groups = {}; list.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach((x) => (groups[x.date] ||= []).push(x));
   return `${navBar(monthTitle(ui.month))}
     <div class="chips">${chips.map(([k, l]) => `<button class="chip ${f === k ? 'active' : ''}" data-ss="${k}">${l}</button>`).join('')}</div>
-    <div class="kpi" style="margin-bottom:12px"><div class="lbl">${f === 'all' ? 'Витрачено за місяць' : `${SCOPES[f].icon} ${SCOPES[f].label} за місяць`}</div><div class="val" style="font-size:26px">${money(total)}</div><div class="sub">${list.length} операцій · постійних: ${money(sum(list.filter((x) => x.recurring).map((x) => x.amount)))}</div></div>
+    <div class="kpi" style="margin-bottom:12px"><div class="lbl">${f === 'all' ? 'Витрачено за місяць' : `${SCOPES[f].icon} ${SCOPES[f].label} за місяць`}</div><div class="val" style="font-size:26px">${money(total)}</div><div class="sub">${list.length} операцій · постійних: ${money(sum(list.filter((x) => x.recurring).map(B)))}</div></div>
     ${breakdown}
     <button class="link" id="catsBtn">📋 Статті витрат: додати / змінити</button>
-    ${Object.keys(groups).length ? Object.entries(groups).map(([d, xs]) => `<div class="sec" style="margin-top:12px"><h2 style="font-size:14px">${fDate(d)}</h2><span class="small muted">${money(sum(xs.map((x) => x.amount)))}</span></div><div class="list">${xs.map(txHtml).join('')}</div>`).join('')
+    ${Object.keys(groups).length ? Object.entries(groups).map(([d, xs]) => `<div class="sec" style="margin-top:12px"><h2 style="font-size:14px">${fDate(d)}</h2><span class="small muted">${money(sum(xs.map(B)))}</span></div><div class="list">${xs.map(txHtml).join('')}</div>`).join('')
       : '<div class="empty"><div class="e">💸</div>Витрат за цей місяць немає.<br>Натисніть «＋», щоб додати.</div>'}`;
 }
 
@@ -689,18 +705,18 @@ function finIncome() {
   const isClient = (x) => x.kind === 'client' || x.category === 'Оплата від клієнта';
   const all = S.transactions.filter((x) => inPeriod(x, ui.month) && x.type === 'income' && operating(x));
   const list = f === 'client' ? all.filter(isClient) : f === 'other' ? all.filter((x) => !isClient(x)) : all;
-  const recv = S.settlements.filter((x) => x.direction === 'receivable' && !x.closed && settlementPaid(x) < x.amount - 0.009);
+  const recv = S.settlements.filter((x) => x.direction === 'receivable' && !x.closed && settlementPaid(x) < B(x) - 0.009);
   const groups = {}; list.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach((x) => (groups[x.date] ||= []).push(x));
   return `${navBar(monthTitle(ui.month))}
     <div class="chips">${[['all', 'Усі'], ['client', '🤝 Від клієнтів'], ['other', '💼 Інше'], ['invest', '📈 Інвестиції']].map(([k, l]) => `<button class="chip ${f === k ? 'active' : ''}" data-if="${k}">${l}</button>`).join('')}</div>
     <div class="grid2" style="margin-bottom:12px">
-      <div class="kpi"><div class="lbl">Надійшло за місяць</div><div class="val plus">${money(sum(list.map((x) => x.amount)))}</div></div>
+      <div class="kpi"><div class="lbl">Надійшло за місяць</div><div class="val plus">${money(sum(list.map(B)))}</div></div>
       <div class="kpi"><div class="lbl">Очікую від клієнтів</div><div class="val">${money(outstanding('receivable'))}</div></div>
     </div>
     <div class="sec"><h2 style="font-size:15px">🤝 Очікую оплату · ${recv.length}</h2><button class="link" id="addRecv">＋ Додати</button></div>
     ${recv.length ? `<div class="list">${recv.map(settlementCard).join('')}</div>` : '<p class="hint">Немає очікуваних оплат від клієнтів.</p>'}
     <div class="sec"><h2 style="font-size:15px">Отримано</h2></div>
-    ${Object.keys(groups).length ? Object.entries(groups).map(([d, xs]) => `<div class="sec" style="margin-top:8px"><h2 style="font-size:14px">${fDate(d)}</h2><span class="small muted">${money(sum(xs.map((x) => x.amount)))}</span></div><div class="list">${xs.map(txHtml).join('')}</div>`).join('')
+    ${Object.keys(groups).length ? Object.entries(groups).map(([d, xs]) => `<div class="sec" style="margin-top:8px"><h2 style="font-size:14px">${fDate(d)}</h2><span class="small muted">${money(sum(xs.map(B)))}</span></div><div class="list">${xs.map(txHtml).join('')}</div>`).join('')
       : '<div class="empty"><div class="e">💰</div>Надходжень за цей місяць немає.</div>'}`;
 }
 
@@ -710,34 +726,34 @@ function finReport() {
   const all = S.transactions.filter((x) => x.date.startsWith(key));
   const tx = all.filter(operating);
   const inv = all.filter((x) => !operating(x));
-  const invNet = sum(inv.map((x) => (x.type === 'income' ? x.amount : -x.amount)));
+  const invNet = sum(inv.map((x) => (x.type === 'income' ? B(x) : -B(x))));
   const inc = tx.filter((x) => x.type === 'income');
   const exp = tx.filter((x) => x.type === 'expense');
-  const I = sum(inc.map((x) => x.amount)); const E = sum(exp.map((x) => x.amount));
+  const I = sum(inc.map(B)); const E = sum(exp.map(B));
   const scopeRows = Object.entries(SCOPES).map(([k, s]) => {
     const xs = exp.filter((x) => x.scope === k);
-    const total = sum(xs.map((x) => x.amount));
-    const cats = {}; xs.forEach((x) => { cats[x.category] = (cats[x.category] || 0) + x.amount; });
+    const total = sum(xs.map(B));
+    const cats = {}; xs.forEach((x) => { cats[x.category] = (cats[x.category] || 0) + B(x); });
     const top = Object.entries(cats).sort((a, b) => b[1] - a[1]);
     return { k, s, total, top };
   });
-  const other = sum(exp.filter((x) => !x.scope).map((x) => x.amount));
+  const other = sum(exp.filter((x) => !x.scope).map(B));
   const maxScope = Math.max(...scopeRows.map((r) => r.total), 1);
   const incGroups = [
-    ['🤝 Від клієнтів', sum(inc.filter((x) => x.kind === 'client' || x.category === 'Оплата від клієнта').map((x) => x.amount))]
+    ['🤝 Від клієнтів', sum(inc.filter((x) => x.kind === 'client' || x.category === 'Оплата від клієнта').map(B))]
   ];
   incGroups.push(['💼 Інші доходи', I - incGroups[0][1]]);
   const util = S.utilities.filter((u) => u.period.startsWith(key));
-  const utilByService = {}; util.forEach((u) => { utilByService[u.service] = (utilByService[u.service] || 0) + u.amount; });
+  const utilByService = {}; util.forEach((u) => { utilByService[u.service] = (utilByService[u.service] || 0) + B(u); });
   const byProject = {};
-  exp.filter((x) => x.project_id).forEach((x) => { byProject[x.project_id] = (byProject[x.project_id] || 0) + x.amount; });
+  exp.filter((x) => x.project_id).forEach((x) => { byProject[x.project_id] = (byProject[x.project_id] || 0) + B(x); });
 
   let chart = '';
   if (!isMonth) {
     const months = Array.from({ length: 12 }, (_, i) => {
       const k = `${ui.repYear}-${pad(i + 1)}`;
       const xs = S.transactions.filter((x) => x.date.startsWith(k) && operating(x));
-      return { i, inc: sum(xs.filter((x) => x.type === 'income').map((x) => x.amount)), exp: sum(xs.filter((x) => x.type === 'expense').map((x) => x.amount)) };
+      return { i, inc: sum(xs.filter((x) => x.type === 'income').map(B)), exp: sum(xs.filter((x) => x.type === 'expense').map(B)) };
     });
     const mx = Math.max(...months.map((m) => Math.max(m.inc, m.exp)), 1);
     chart = `<div class="card"><h3>📊 По місяцях</h3><div class="chart">${months.map((m) => `<div class="m"><div class="bars"><i class="in" style="height:${(m.inc / mx) * 100}%"></i><i class="out" style="height:${(m.exp / mx) * 100}%"></i></div><small>${MONTHS_S[m.i]}</small></div>`).join('')}</div>
@@ -766,10 +782,10 @@ function finReport() {
       ${incGroups.map(([l, a], i) => `<div class="bar-row drill" data-drill='${JSON.stringify({ t: 'income', g: i ? 'other' : 'client' })}'><div class="top"><span>${l}</span><b>${money(a)} <span class="chev">›</span></b></div><div class="bar green"><i style="width:${pct(a, I)}%"></i></div></div>`).join('')}
     </div>
     ${inv.length ? `<div class="card" data-go="finance:invest" style="cursor:pointer"><h3>📈 Інвестиції за період <span class="right">не входять у результат</span></h3>
-      <div class="row" style="justify-content:space-between;padding:3px 0"><span>Отримано</span><b class="plus">${money(sum(inv.filter((x) => x.type === 'income').map((x) => x.amount)))}</b></div>
-      <div class="row" style="justify-content:space-between;padding:3px 0"><span>Повернуто</span><b>${money(sum(inv.filter((x) => x.type === 'expense').map((x) => x.amount)))}</b></div>
+      <div class="row" style="justify-content:space-between;padding:3px 0"><span>Отримано</span><b class="plus">${money(sum(inv.filter((x) => x.type === 'income').map(B)))}</b></div>
+      <div class="row" style="justify-content:space-between;padding:3px 0"><span>Повернуто</span><b>${money(sum(inv.filter((x) => x.type === 'expense').map(B)))}</b></div>
       <div class="row" style="justify-content:space-between;padding:3px 0"><span>Чисто залучено</span><b>${money(invNet)}</b></div></div>` : ''}
-    <div class="card"><h3>💡 Комунальні послуги <span class="right">${money(sum(util.map((u) => u.amount)))}</span></h3>
+    <div class="card"><h3>💡 Комунальні послуги <span class="right">${money(sum(util.map(B)))}</span></h3>
       ${Object.keys(utilByService).length ? Object.entries(utilByService).sort((a, b) => b[1] - a[1]).map(([sv, a]) => `<div class="row drill" data-drill='${esc(JSON.stringify({ t: 'util', service: sv }))}' style="justify-content:space-between;padding:8px"><span>${(UTIL.find((x) => x.name === sv) || {}).icon || '🧾'} ${esc(sv)}</span><b>${money(a)} <span class="chev">›</span></b></div>`).join('') : '<div class="muted small">Немає записів за період</div>'}
     </div>
     <div class="card"><h3>📒 Розрахунки на сьогодні</h3>
@@ -782,11 +798,11 @@ function finReport() {
 function partyStats(c) {
   const tx = S.transactions.filter((t) => t.counterparty === c.name).sort((a, b) => b.date.localeCompare(a.date));
   const sets = S.settlements.filter((x) => x.counterparty === c.name);
-  const left = (x) => (x.closed ? 0 : Math.max(0, x.amount - settlementPaid(x)));
+  const left = (x) => (x.closed ? 0 : Math.max(0, B(x) - settlementPaid(x)));
   return {
     tx, sets,
-    paid: sum(tx.filter((t) => t.type === 'expense').map((t) => t.amount)),
-    got: sum(tx.filter((t) => t.type === 'income').map((t) => t.amount)),
+    paid: sum(tx.filter((t) => t.type === 'expense').map(B)),
+    got: sum(tx.filter((t) => t.type === 'income').map(B)),
     owe: sum(sets.filter((x) => x.direction === 'payable').map(left)),
     due: sum(sets.filter((x) => x.direction === 'receivable').map(left))
   };
@@ -869,7 +885,7 @@ function showDrill(spec, key) {
   if (spec.t === 'util') {
     const us = S.utilities.filter((u) => u.period.startsWith(key) && u.service === spec.service).sort((a, b) => b.period.localeCompare(a.period));
     openSheet(`<h2>${(UTIL.find((x) => x.name === spec.service) || {}).icon || '🧾'} ${esc(spec.service)}</h2>
-      <div class="kpi" style="margin-bottom:12px"><div class="lbl">${period}</div><div class="val">${money(sum(us.map((u) => u.amount)))}</div><div class="sub">${us.length} нарахувань · оплачено ${money(sum(us.filter((u) => u.paid).map((u) => u.amount)))}</div></div>
+      <div class="kpi" style="margin-bottom:12px"><div class="lbl">${period}</div><div class="val">${money(sum(us.map(B)))}</div><div class="sub">${us.length} нарахувань · оплачено ${money(sum(us.filter((u) => u.paid).map(B)))}</div></div>
       <div class="list">${us.map(utilHtml).join('') || '<div class="empty">Немає записів</div>'}</div>`, (root) => {
       $$('[data-util]', root).forEach((el) => el.addEventListener('click', () => editUtility(byId('utilities', el.dataset.util))));
       $$('[data-upaid]', root).forEach((el) => el.addEventListener('click', async (e) => { e.stopPropagation(); const u = byId('utilities', el.dataset.upaid); await update('utilities', u, { paid: !u.paid }, { reload: true }); refreshTop(); }));
@@ -884,16 +900,16 @@ function showDrill(spec, key) {
     base = S.transactions.filter((x) => inP(x) && x.type === 'income' && (spec.g === 'client' ? isClient(x) : !isClient(x)));
     title = spec.g === 'client' ? '🤝 Доходи від клієнтів' : '💼 Інші доходи';
   }
-  const total = sum(base.map((x) => x.amount));
-  const cats = {}; base.forEach((x) => { cats[x.category] = (cats[x.category] || 0) + x.amount; });
+  const total = sum(base.map(B));
+  const cats = {}; base.forEach((x) => { cats[x.category] = (cats[x.category] || 0) + B(x); });
   const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]);
-  const list = (spec.cat ? base.filter((x) => x.category === spec.cat) : base).slice().sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount);
-  const shown = sum(list.map((x) => x.amount));
+  const list = (spec.cat ? base.filter((x) => x.category === spec.cat) : base).slice().sort((a, b) => b.date.localeCompare(a.date) || B(b) - B(a));
+  const shown = sum(list.map(B));
   // без фільтра — групи за категоріями, з фільтром категорії — за датами
   const groups = {};
   list.forEach((x) => { (groups[spec.cat ? fDate(x.date) : x.category] ||= []).push(x); });
   const order = spec.cat ? Object.keys(groups) : catList.map(([c]) => c).filter((c) => groups[c]);
-  const byCp = {}; list.filter((x) => x.counterparty).forEach((x) => { byCp[x.counterparty] = (byCp[x.counterparty] || 0) + x.amount; });
+  const byCp = {}; list.filter((x) => x.counterparty).forEach((x) => { byCp[x.counterparty] = (byCp[x.counterparty] || 0) + B(x); });
   // Рядок деталізації: головне — на що саме витрачено (коментар), далі дата й контрагент
   const row = (x) => {
     const proj = x.project_id ? byId('projects', x.project_id) : null;
@@ -902,7 +918,7 @@ function showDrill(spec, key) {
     return `<div class="item click" data-tx="${x.id}" style="align-items:flex-start">
       <div class="ico" style="width:36px;height:36px;font-size:16px;border-radius:12px">${CAT_ICON[x.category] || '•'}</div>
       <div class="grow"><div class="t wrap2">${esc(what)}</div><div class="s">${esc(meta)}</div></div>
-      <div class="amt ${x.type === 'income' ? 'plus' : ''}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</div></div>`;
+      <div class="amt ${x.type === 'income' ? 'plus' : ''}">${x.type === 'income' ? '+' : '−'}${moneyX(x)}</div></div>`;
   };
   openSheet(`<h2>${title}</h2>
     <div class="grid2" style="margin-bottom:12px">
@@ -911,7 +927,7 @@ function showDrill(spec, key) {
     </div>
     ${catList.length > 1 || spec.cat ? `<div class="chips" style="margin:0 -18px;padding:2px 18px 12px"><button class="chip ${!spec.cat ? 'active' : ''}" data-dcat="">Усі · ${money(total)}</button>${catList.map(([c, a]) => `<button class="chip ${spec.cat === c ? 'active' : ''}" data-dcat="${esc(c)}">${CAT_ICON[c] || ''} ${esc(c)} · ${money(a)}</button>`).join('')}</div>` : ''}
     ${Object.keys(byCp).length > 1 ? `<div class="card flat"><h3>👥 Кому / від кого</h3>${Object.entries(byCp).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([c, a]) => `<div class="row" style="justify-content:space-between;padding:3px 0"><span class="ellipsis">${esc(c)}</span><b>${money(a)}</b></div>`).join('')}</div>` : ''}
-    ${list.length ? order.map((g) => `<div class="sec" style="margin:14px 2px 8px"><h2 style="font-size:14px">${spec.cat ? esc(g) : `${CAT_ICON[g] || ''} ${esc(g)}`}</h2><b class="small">${money(sum(groups[g].map((x) => x.amount)))}</b></div>
+    ${list.length ? order.map((g) => `<div class="sec" style="margin:14px 2px 8px"><h2 style="font-size:14px">${spec.cat ? esc(g) : `${CAT_ICON[g] || ''} ${esc(g)}`}</h2><b class="small">${money(sum(groups[g].map(B)))}</b></div>
       <div class="list">${groups[g].map(row).join('')}</div>`).join('')
     : '<div class="empty"><div class="e">🧾</div>Немає операцій за цей період</div>'}`, (root) => {
     $$('[data-dcat]', root).forEach((b) => b.addEventListener('click', () => { spec.cat = b.dataset.dcat || undefined; refreshTop(); }));
@@ -927,17 +943,17 @@ function utilHtml(u) {
     <div class="ico">${svc.icon}</div>
     <div class="grow"><div class="t">${esc(u.service)}</div>
       <div class="s">${[monthTitle(u.period), use, u.due_date && !u.paid ? `до ${fDate(u.due_date)}` : ''].filter(Boolean).join(' · ')}</div></div>
-    <div class="end"><div class="amt">${money(u.amount)}</div>
+    <div class="end"><div class="amt">${moneyX(u)}</div>
       <button class="pill ${u.paid ? 'green' : late ? 'red' : 'amber'}" data-upaid="${u.id}" style="border:0;margin-top:4px">${u.paid ? '✓ оплачено' : 'не оплачено'}</button></div>
   </div>`;
 }
 
 function finUtilities() {
   const list = S.utilities.filter((u) => u.period === ui.utilMonth).sort((a, b) => a.service.localeCompare(b.service));
-  const total = sum(list.map((u) => u.amount)); const paid = sum(list.filter((u) => u.paid).map((u) => u.amount));
+  const total = sum(list.map(B)); const paid = sum(list.filter((u) => u.paid).map(B));
   const year = ui.utilMonth.slice(0, 4);
   const yearList = S.utilities.filter((u) => u.period.startsWith(year));
-  const bySvc = {}; yearList.forEach((u) => { bySvc[u.service] = (bySvc[u.service] || 0) + u.amount; });
+  const bySvc = {}; yearList.forEach((u) => { bySvc[u.service] = (bySvc[u.service] || 0) + B(u); });
   const prev = S.utilities.filter((u) => u.period === shiftMonth(ui.utilMonth, -1));
   return `${navBar(monthTitle(ui.utilMonth), 'комунальні послуги')}
     <div class="grid2" style="margin-bottom:12px">
@@ -959,15 +975,15 @@ async function copyUtilities() {
 }
 
 function settlementCard(s) {
-  const paid = settlementPaid(s); const left = Math.max(0, s.amount - paid);
+  const paid = settlementPaid(s); const left = Math.max(0, B(s) - paid);
   const late = !s.closed && left > 0 && s.due_date && s.due_date < today();
   return `<div class="item click" data-set="${s.id}" style="align-items:flex-start">
     <div class="ico">${s.direction === 'payable' ? '📦' : '🤝'}</div>
     <div class="grow"><div class="t">${esc(s.counterparty || s.title)}</div><div class="s">${esc(s.counterparty ? s.title : SCOPES[s.scope]?.label || '')}</div>
-      <div class="bar green" style="margin-top:8px"><i style="width:${pct(paid, s.amount)}%"></i></div>
+      <div class="bar green" style="margin-top:8px"><i style="width:${pct(paid, B(s))}%"></i></div>
       <div class="tags">${s.closed || left <= 0 ? '<span class="pill green">✓ розраховано</span>' : `<span class="pill ${late ? 'red' : 'amber'}">залишок ${money(left)}</span>`}${s.due_date && left > 0 && !s.closed ? `<span class="pill ${late ? 'red' : 'gray'}">до ${fDate(s.due_date)}</span>` : ''}</div>
     </div>
-    <div class="end"><div class="amt">${money(s.amount)}</div><div class="s">сплачено ${money(paid)}</div></div>
+    <div class="end"><div class="amt">${moneyX(s)}</div><div class="s">сплачено ${money(paid)}</div></div>
   </div>`;
 }
 
@@ -975,10 +991,10 @@ function settlementCard(s) {
 
 function finInvest() {
   const tx = S.transactions.filter((x) => x.kind === 'investment');
-  const got = sum(tx.filter((x) => x.type === 'income').map((x) => x.amount));
-  const back = sum(tx.filter((x) => x.type === 'expense').map((x) => x.amount));
+  const got = sum(tx.filter((x) => x.type === 'income').map(B));
+  const back = sum(tx.filter((x) => x.type === 'expense').map(B));
   const by = {};
-  tx.forEach((x) => { const k = x.counterparty || 'Без імені'; by[k] = (by[k] || 0) + (x.type === 'income' ? x.amount : -x.amount); });
+  tx.forEach((x) => { const k = x.counterparty || 'Без імені'; by[k] = (by[k] || 0) + (x.type === 'income' ? B(x) : -B(x)); });
   const mx = Math.max(...Object.values(by).map(Math.abs), 1);
   return `<div class="hero" style="background:linear-gradient(135deg,#0ea5e9,#6d5efc)">
       <div class="lbl">Отримано інвестицій</div><div class="big">${money(got)}</div>
@@ -986,21 +1002,22 @@ function finInvest() {
     </div>
     ${Object.keys(by).length ? `<div class="card"><h3>👥 По інвесторах</h3>${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([n, a]) => `<div class="bar-row"><div class="top"><span>${esc(n)}</span><b>${money(a)}</b></div><div class="bar"><i style="width:${(Math.abs(a) / mx) * 100}%"></i></div></div>`).join('')}</div>` : ''}
     <div class="sec"><h2>Історія</h2></div>
-    <div class="list">${tx.length ? tx.sort((a, b) => b.date.localeCompare(a.date)).map((x) => `<div class="item click" data-tx="${x.id}"><div class="ico" style="background:${x.type === 'income' ? 'var(--green-soft)' : 'var(--red-soft)'}">${x.type === 'income' ? '📈' : '📉'}</div><div class="grow"><div class="t">${esc(x.counterparty || 'Інвестор')}</div><div class="s">${fDateY(x.date)}${x.note ? ' · ' + esc(x.note) : ''}</div></div><div class="amt ${x.type === 'income' ? 'plus' : ''}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</div></div>`).join('') : '<div class="empty"><div class="e">📈</div>Інвестицій ще не зафіксовано.<br>Натисніть «＋», щоб додати.</div>'}</div>`;
+    <div class="list">${tx.length ? tx.sort((a, b) => b.date.localeCompare(a.date)).map((x) => `<div class="item click" data-tx="${x.id}"><div class="ico" style="background:${x.type === 'income' ? 'var(--green-soft)' : 'var(--red-soft)'}">${x.type === 'income' ? '📈' : '📉'}</div><div class="grow"><div class="t">${esc(x.counterparty || 'Інвестор')}</div><div class="s">${fDateY(x.date)}${x.note ? ' · ' + esc(x.note) : ''}</div></div><div class="amt ${x.type === 'income' ? 'plus' : ''}">${x.type === 'income' ? '+' : '−'}${moneyX(x)}</div></div>`).join('') : '<div class="empty"><div class="e">📈</div>Інвестицій ще не зафіксовано.<br>Натисніть «＋», щоб додати.</div>'}</div>`;
 }
 
 /* ---------- Форми фінансів ---------- */
 function editTx(x, preset = {}) {
   const isNew = !x;
-  const v = x ? { ...x, recurring: x.recurring ? '1' : '0' } : { type: 'expense', scope: ui.tab === 'finance' && ui.sub === 'spent' && ui.spentScope !== 'all' ? ui.spentScope : 'production', date: today(), recurring: '0', ...preset };
+  const v = x ? { ...x, recurring: x.recurring ? '1' : '0' } : { currency: entryCur(), type: 'expense', scope: ui.tab === 'finance' && ui.sub === 'spent' && ui.spentScope !== 'all' ? ui.spentScope : 'production', date: today(), recurring: '0', ...preset };
   if (typeof v.recurring === 'boolean') v.recurring = v.recurring ? '1' : '0';
   const catOptions = (d) => catsFor(d.type === 'income' ? 'income' : d.scope || 'production', d.category);
   if (!v.category) v.category = catOptions(v)[0];
   const fields = [
     { name: 'type', label: 'Тип', type: 'toggle', options: { expense: '⬆️ Витрата', income: '⬇️ Надходження' } },
     { name: 'scope', label: 'Розділ', type: 'toggle', options: Object.fromEntries(Object.entries(SCOPES).map(([k, sc]) => [k, `${sc.icon} ${sc.label}`])), show: (d) => d.type === 'expense' },
-    { name: 'amount', label: `Сума, ${curSym()}`, type: 'number', required: true, half: true },
+    { name: 'amount', label: 'Сума', type: 'number', required: true, half: true },
     { name: 'date', label: 'Дата', type: 'date', required: true, half: true },
+    CUR_FIELD(),
     { name: 'category', label: 'Стаття', type: 'select', options: catOptions, dependsOn: ['type', 'scope'], after: NEWCAT },
     { name: 'recurring', label: 'Характер витрати', type: 'toggle', options: { 0: 'Одноразова', 1: '🔁 Постійна (щомісяця)' }, show: (d) => d.type === 'expense' },
     { name: 'counterparty', label: 'Контрагент / кому (для зарплати — працівник)', party: true, placeholder: 'Почніть вводити — підкажу з довідника' },
@@ -1025,19 +1042,20 @@ function editTx(x, preset = {}) {
 
 function editInvestment(x) {
   const isNew = !x;
-  const v = x ? { ...x, dir: x.type } : { dir: 'income', date: today() };
+  const v = x ? { ...x, dir: x.type } : { dir: 'income', date: today(), currency: entryCur() };
   openForm({
     title: isNew ? 'Інвестиція' : 'Редагувати інвестицію', values: v,
     fields: [
       { name: 'dir', label: 'Рух коштів', type: 'toggle', options: { income: '📈 Отримано', expense: '📉 Повернуто' } },
       { name: 'counterparty', label: 'Інвестор', required: true, party: true, placeholder: 'Імʼя інвестора' },
-      { name: 'amount', label: `Сума, ${curSym()}`, type: 'number', required: true, half: true },
+      { name: 'amount', label: 'Сума', type: 'number', required: true, half: true },
       { name: 'date', label: 'Дата', type: 'date', required: true, half: true },
+      CUR_FIELD(),
       { name: 'note', label: 'Умови / коментар', type: 'textarea' }
     ],
     onSave: async (d) => {
       if (!(d.amount > 0)) { toast('Вкажіть суму'); return false; }
-      const data = { type: d.dir, kind: 'investment', scope: null, category: d.dir === 'income' ? 'Інвестиції' : 'Повернення інвестицій', amount: d.amount, date: d.date, counterparty: d.counterparty, note: d.note };
+      const data = { type: d.dir, kind: 'investment', scope: null, category: d.dir === 'income' ? 'Інвестиції' : 'Повернення інвестицій', amount: d.amount, currency: d.currency, date: d.date, counterparty: d.counterparty, note: d.note };
       await ensureParty(d.counterparty, 'investor');
       if (isNew) await create('transactions', data); else await update('transactions', x, data);
       toast('Збережено');
@@ -1058,8 +1076,8 @@ function editUtility(u, preset = {}) {
       { name: 'due_date', label: 'Сплатити до (нагадування)', type: 'date', half: true },
       { name: 'meter_prev', label: 'Попередній показник', type: 'number', half: true },
       { name: 'meter_curr', label: 'Поточний показник', type: 'number', half: true },
-      { name: 'tariff', label: `Тариф, ${curSym()} за одиницю`, type: 'number', half: true },
-      { name: 'amount', label: `Сума до сплати, ${curSym()}`, type: 'number', required: true, half: true },
+      { name: 'tariff', label: 'Тариф, ₴ за одиницю', type: 'number', half: true },
+      { name: 'amount', label: 'Сума до сплати, ₴', type: 'number', required: true, half: true },
       { name: 'paid', label: 'Статус', type: 'toggle', options: { 0: 'Не оплачено', 1: '✓ Оплачено' } },
       { name: 'note', label: 'Коментар' }
     ],
@@ -1070,7 +1088,7 @@ function editUtility(u, preset = {}) {
         if (!isNaN(p) && !isNaN(c) && !isNaN(t) && c >= p) {
           const a = Math.round((c - p) * t * 100) / 100;
           root.querySelector('input[name=amount]').value = a;
-          $('#calcHint', root).textContent = `Розраховано: ${+(c - p).toFixed(3)} × ${t} = ${money(a)}`;
+          $('#calcHint', root).textContent = `Розраховано: ${+(c - p).toFixed(3)} × ${t} = ${moneyC(a, 'UAH')}`;
         }
       };
       $$('input[name=meter_prev],input[name=meter_curr],input[name=tariff]', root).forEach((i) => i.addEventListener('input', calc));
@@ -1087,15 +1105,16 @@ function editUtility(u, preset = {}) {
 
 function editSettlement(s, preset = {}) {
   const isNew = !s;
-  const v = s ? { ...s, closed: s.closed ? '1' : '0' } : { direction: 'payable', scope: 'production', date: today(), closed: '0', ...preset };
+  const v = s ? { ...s, closed: s.closed ? '1' : '0' } : { direction: 'payable', scope: 'production', date: today(), closed: '0', currency: entryCur(), ...preset };
   const pay = (d) => d.direction === 'payable';
   openForm({
     title: isNew ? (v.direction === 'payable' ? 'Треба оплатити' : 'Очікую оплату від клієнта') : 'Редагувати', values: v,
     fields: [
       { name: 'direction', label: 'Тип', type: 'toggle', options: { payable: '💸 Я маю оплатити', receivable: '🤝 Мені мають оплатити' } },
       { name: 'title', label: 'За що', required: true, placeholder: 'Напр.: Оренда шоуруму, МДФ рахунок №125' },
-      { name: 'amount', label: `Сума, ${curSym()}`, type: 'number', required: true, half: true },
+      { name: 'amount', label: 'Сума', type: 'number', required: true, half: true },
       { name: 'due_date', label: 'Оплатити до (нагадування)', type: 'date', half: true },
+      CUR_FIELD(),
       { name: 'scope', label: 'Розділ', type: 'toggle', options: Object.fromEntries(Object.entries(SCOPES).map(([k, sc]) => [k, `${sc.icon} ${sc.label}`])), show: pay },
       { name: 'category', label: 'Стаття', type: 'select', options: (d) => catsFor(d.scope || 'production', d.category), dependsOn: ['scope'], after: NEWCAT, show: pay },
       { name: 'counterparty', label: 'Кому / від кого (необовʼязково)', party: true, placeholder: 'Почніть вводити — підкажу з довідника' },
@@ -1116,13 +1135,13 @@ function editSettlement(s, preset = {}) {
 
 function showSettlement(s) {
   const pays = S.transactions.filter((t) => t.settlement_id === s.id).sort((a, b) => b.date.localeCompare(a.date));
-  const paid = sum(pays.map((t) => t.amount)); const left = Math.max(0, s.amount - paid);
+  const paid = sum(pays.map(B)); const left = Math.max(0, B(s) - paid);
   const pay = s.direction === 'payable';
   openSheet(`
     <h2>${pay ? '💸' : '🤝'} ${esc(s.counterparty || s.title)}</h2>
     <div class="meta"><span class="pill gray">${esc(s.title)}</span>${s.due_date ? `<span class="pill ${left > 0 && s.due_date < today() ? 'red' : 'gray'}">термін ${fDate(s.due_date)}</span>` : ''}${s.closed ? '<span class="pill green">закрито</span>' : ''}</div>
     <div class="grid3" style="margin-bottom:12px">
-      <div class="kpi"><div class="lbl">Сума</div><div class="val" style="font-size:16px">${money(s.amount)}</div></div>
+      <div class="kpi"><div class="lbl">Сума</div><div class="val" style="font-size:16px">${moneyX(s)}</div></div>
       <div class="kpi"><div class="lbl">Сплачено</div><div class="val plus" style="font-size:16px">${money(paid)}</div></div>
       <div class="kpi"><div class="lbl">Залишок</div><div class="val ${left ? 'neg' : 'plus'}" style="font-size:16px">${money(left)}</div></div>
     </div>
@@ -1134,8 +1153,8 @@ function showSettlement(s) {
   `, (root) => {
     $('#addPay', root)?.addEventListener('click', () => {
       editTx(null, pay
-        ? { type: 'expense', scope: s.scope || 'production', category: s.category || 'Оплата постачальнику', counterparty: s.counterparty || '', amount: left, note: s.title, settlement_id: s.id, kind: 'supplier' }
-        : { type: 'income', category: 'Оплата від клієнта', counterparty: s.counterparty, amount: left, note: s.title, settlement_id: s.id, kind: 'client' });
+        ? { type: 'expense', scope: s.scope || 'production', category: s.category || 'Оплата постачальнику', counterparty: s.counterparty || '', amount: inOrig(s, left), currency: s.currency || 'UAH', note: s.title, settlement_id: s.id, kind: 'supplier' }
+        : { type: 'income', category: 'Оплата від клієнта', counterparty: s.counterparty, amount: inOrig(s, left), currency: s.currency || 'UAH', note: s.title, settlement_id: s.id, kind: 'client' });
     });
     $$('[data-tx]', root).forEach((el) => el.addEventListener('click', () => editTx(byId('transactions', el.dataset.tx))));
     $('#editSet', root).addEventListener('click', () => editSettlement(s));
@@ -1423,8 +1442,8 @@ function editTask(x, preset = {}) {
 function projectStats(p) {
   const ts = S.tasks.filter((t) => t.project_id === p.id);
   const done = ts.filter((t) => t.done).length;
-  const spent = sum(S.transactions.filter((t) => t.project_id === p.id && t.type === 'expense').map((t) => t.amount));
-  const got = sum(S.transactions.filter((t) => t.project_id === p.id && t.type === 'income').map((t) => t.amount));
+  const spent = sum(S.transactions.filter((t) => t.project_id === p.id && t.type === 'expense').map(B));
+  const got = sum(S.transactions.filter((t) => t.project_id === p.id && t.type === 'income').map(B));
   return { total: ts.length, done, open: ts.length - done, spent, got };
 }
 
@@ -1515,9 +1534,9 @@ function leadHtml(x) {
   const late = x.next_date && x.next_date < today() && ['new', 'work', 'offer'].includes(x.status);
   return `<div class="item click" data-lead="${x.id}">
     <div class="ico" style="background:color-mix(in srgb, ${chOf(src).color} 15%, transparent)">${esc((x.name || '?').trim()[0]?.toUpperCase() || '?')}</div>
-    <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.request || 'Без опису')}</div>
+    <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc([x.contact, x.request || 'Без опису'].filter(Boolean).join(' · '))}</div>
       <div class="tags">${srcBadge(src)}<span class="pill ${st.cls}">${st.label}</span>${x.next_date && ['new', 'work', 'offer'].includes(x.status) ? `<span class="pill ${late ? 'red' : 'gray'}">📅 ${fDate(x.next_date)}</span>` : ''}</div></div>
-    <div class="end">${x.amount ? `<div class="amt">${money(x.amount)}</div>` : ''}<div class="s">${fDate(x.date)}</div></div>
+    <div class="end">${x.amount ? `<div class="amt">${moneyX(x)}</div>` : ''}<div class="s">${fDate(x.date)}</div></div>
   </div>`;
 }
 
@@ -1529,9 +1548,9 @@ function renderLeads(v) {
   const groups = [...S.sources.map((s) => ({ s, xs: S.leads.filter((x) => x.source_id === s.id) }))];
   const none = S.leads.filter((x) => !srcOf(x));
   if (none.length) groups.push({ s: null, xs: none });
-  const srcStats = groups.map(({ s, xs }) => ({ s, n: xs.length, won: xs.filter((x) => x.status === 'won').length, sum: sum(xs.filter((x) => x.status === 'won').map((x) => x.amount)) }));
+  const srcStats = groups.map(({ s, xs }) => ({ s, n: xs.length, won: xs.filter((x) => x.status === 'won').length, sum: sum(xs.filter((x) => x.status === 'won').map(B)) }));
   const maxN = Math.max(...srcStats.map((x) => x.n), 1);
-  const pipeline = sum(S.leads.filter((x) => ['new', 'work', 'offer'].includes(x.status)).map((x) => x.amount));
+  const pipeline = sum(S.leads.filter((x) => ['new', 'work', 'offer'].includes(x.status)).map(B));
   const closed = counts.won + counts.lost;
   v.innerHTML = `
     <div class="pipe">${Object.entries(LEAD_STATUS).map(([k, s]) => `<button data-ls="${k}" class="${ui.leadStatus === k ? 'active' : ''}"><b>${counts[k]}</b><small>${s.short}</small></button>`).join('')}</div>
@@ -1574,7 +1593,7 @@ function showLead(x) {
   const proj = S.projects.find((p) => p.lead_id === x.id);
   openSheet(`
     <h2>${esc(x.name)}</h2>
-    <div class="meta">${srcBadge(src)}<span class="pill ${LEAD_STATUS[x.status].cls}">${LEAD_STATUS[x.status].label}</span><span class="pill gray">${fDateY(x.date)}</span>${x.amount ? `<span class="pill green">${money(x.amount)}</span>` : ''}${x.next_date ? `<span class="pill amber">📅 контакт ${fDate(x.next_date)}</span>` : ''}</div>
+    <div class="meta">${srcBadge(src)}<span class="pill ${LEAD_STATUS[x.status].cls}">${LEAD_STATUS[x.status].label}</span><span class="pill gray">${fDateY(x.date)}</span>${x.amount ? `<span class="pill green">${moneyC(x.amount, x.currency)}</span>` : ''}${x.next_date ? `<span class="pill amber">📅 контакт ${fDate(x.next_date)}</span>` : ''}</div>
     ${x.contact ? `<p style="margin:0 0 8px"><b>Контакт:</b> ${esc(x.contact)}</p>` : ''}
     ${contactLinks(x)}
     <div class="detail">${esc(x.request) || '<span class="muted">Запит не описано</span>'}${x.note ? `\n\n<span class="muted">Нотатки:</span>\n${esc(x.note)}` : ''}</div>
@@ -1585,8 +1604,8 @@ function showLead(x) {
     $('#lst', root).addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       await update('leads', x, { status: b.dataset.v }); refreshTop(); toast(`Етап: ${LEAD_STATUS[x.status].label}`);
-      if (x.status === 'won' && x.amount && confirm(`Створити очікувану оплату ${money(x.amount)} від «${x.name}» у розрахунках?`)) {
-        await create('settlements', { direction: 'receivable', counterparty: x.name, title: x.request?.slice(0, 120) || 'Замовлення', amount: x.amount, date: today() });
+      if (x.status === 'won' && x.amount && confirm(`Створити очікувану оплату ${moneyC(x.amount, x.currency)} від «${x.name}»?`)) {
+        await create('settlements', { direction: 'receivable', counterparty: x.name, title: x.request?.slice(0, 120) || 'Замовлення', amount: x.amount, currency: x.currency || 'UAH', date: today() });
         toast('Додано в «Розрахунки → Від клієнтів»');
       }
     });
@@ -1598,22 +1617,22 @@ function showLead(x) {
 
 function editLead(x, preset = {}) {
   const isNew = !x;
-  const v = x ? { ...x, ...preset } : { source_id: ls.get('lastSource', S.sources[0]?.id || ''), status: 'new', date: today(), ...preset };
+  const v = x ? { ...x, ...preset } : { source_id: ls.get('lastSource', S.sources[0]?.id || ''), status: 'new', date: today(), currency: entryCur(), ...preset };
   if (v.source_id && !byId('sources', v.source_id)) v.source_id = S.sources[0]?.id || '';
   openForm({
-    title: isNew ? 'Новий лід' : 'Редагувати ліда', values: v,
+    title: isNew ? 'Нове звернення' : 'Редагувати ліда', values: v, showAdv: !isNew,
     rebuild: (cur) => editLead(x, { ...cur, ...(newSourceId ? { source_id: newSourceId } : {}) }),
-    extraTop: '',
     fields: [
-      { name: 'name', label: 'Імʼя / компанія', required: true },
-      { name: 'source_id', label: 'Рекламний канал (джерело)', type: 'select', options: { '': '— не вказано —', ...Object.fromEntries(S.sources.map((s) => [s.id, `${chOf(s).icon} ${s.name}`])) }, after: '<button type="button" class="link" id="newSrc">＋ Новий канал</button>' },
-      { name: 'contact', label: 'Контакт (телефон або @username)', placeholder: '+380… або @username' },
-      { name: 'request', label: 'Що потрібно / запит', type: 'textarea' },
-      { name: 'status', label: 'Етап', type: 'select', options: Object.fromEntries(Object.entries(LEAD_STATUS).map(([k, s]) => [k, s.label])), half: true },
-      { name: 'amount', label: `Потенційна сума, ${curSym()}`, type: 'number', half: true },
-      { name: 'date', label: 'Дата звернення', type: 'date', required: true, half: true },
-      { name: 'next_date', label: 'Наступний контакт 🔔', type: 'date', half: true },
-      { name: 'note', label: 'Нотатки', type: 'textarea' }
+      { name: 'source_id', label: 'Канал звернення', type: 'select', options: { '': '— не вказано —', ...Object.fromEntries(S.sources.map((s) => [s.id, `${chOf(s).icon} ${s.name}`])) }, after: '<button type="button" class="link" id="newSrc">＋ Новий канал</button>' },
+      { name: 'name', label: 'Хто звернувся (імʼя)', required: true, placeholder: 'Олена, ТОВ «Світанок»…' },
+      { name: 'contact', label: 'Номер телефону', type: 'tel', placeholder: '+380…' },
+      { name: 'request', label: 'Коментар — коротко про що', type: 'textarea', mic: true, placeholder: 'Кухня 3 м, бюджет до 100 тис., терміново' },
+      { name: 'status', label: 'Етап', type: 'select', options: Object.fromEntries(Object.entries(LEAD_STATUS).map(([k, st]) => [k, st.label])), half: true, adv: true },
+      { name: 'next_date', label: 'Наступний контакт 🔔', type: 'date', half: true, adv: true },
+      { name: 'amount', label: 'Потенційна сума', type: 'number', half: true, adv: true },
+      { name: 'date', label: 'Дата звернення', type: 'date', required: true, half: true, adv: true },
+      { ...CUR_FIELD(), adv: true },
+      { name: 'note', label: 'Нотатки', type: 'textarea', adv: true }
     ],
     mount: (root) => { newSourceId = null; $('#newSrc', root).addEventListener('click', () => editSource()); },
     onSave: async (d) => {
@@ -1621,7 +1640,7 @@ function editLead(x, preset = {}) {
       d.source_id = d.source_id ? Number(d.source_id) : null;
       if (d.source_id) ls.set('lastSource', d.source_id);
       if (isNew) await create('leads', d); else await update('leads', x, d);
-      toast('Збережено');
+      toast(isNew ? 'Звернення зафіксовано' : 'Збережено');
     },
     onDelete: isNew ? null : () => remove('leads', x)
   });
@@ -1912,8 +1931,10 @@ async function openSettings() {
         <p><b>iPhone:</b> iOS використовує системний звук для сповіщень вебзастосунків, змінити його окремо для Mini CRM не можна. Можна ввімкнути «Важливі сповіщення» у Фокусі для Mini CRM, щоб вони пробивалися в режимі «Не турбувати». Вибраний вище звук грає, коли додаток відкритий.</p>
       </details>
     </div>
-    <div class="card flat"><h3>💱 Валюта обліку</h3><div class="tog" id="curSel">${Object.entries(CUR_LABEL).map(([k, l]) => `<button data-v="${k}" class="${(S.settings?.currency || 'UAH') === k ? 'active' : ''}">${l}</button>`).join('')}</div>
-      <p class="small muted" style="margin:8px 0 0">Змінює символ валюти в усьому застосунку. Суми не перераховуються за курсом.</p></div>
+    <div class="card flat"><h3>💱 Валюти</h3>
+      <div class="f"><label>Облікова валюта (звіти, підсумки, борги)</label><div class="tog" id="curSel">${Object.entries(CUR_LABEL).map(([k, l]) => `<button data-v="${k}" class="${baseCode() === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="f" style="margin-bottom:6px"><label>Валюта внесення за замовчуванням</label><div class="tog" id="curEntry">${Object.entries(CUR_LABEL).map(([k, l]) => `<button data-v="${k}" class="${entryCur() === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>
+      <p class="small muted" style="margin:0">Кожну суму можна внести в ₴, $ або € — вона перераховується за курсом НБУ на дату операції.${S.fx ? ` Сьогодні: $1 = ${fmtNum(S.fx.USD)} ₴, €1 = ${fmtNum(S.fx.EUR)} ₴.` : ''}</p></div>
     <div class="card flat"><h3>📋 Статті витрат</h3><button class="btn sm sec" id="catsSet">Додати / змінити статті</button></div>
     <div class="card flat"><h3>🎨 Тема</h3><div class="tog" id="theme">${[['auto', 'Авто'], ['light', 'Світла'], ['dark', 'Темна']].map(([k, l]) => `<button data-v="${k}" class="${theme === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card flat"><h3>🔐 Обліковий запис</h3>
@@ -1932,7 +1953,12 @@ async function openSettings() {
     $('#curSel', root).addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       const r = await api('POST', '/api/settings', { currency: b.dataset.v });
-      S.settings.currency = r.currency; render(); refreshTop(); toast('Валюту обліку змінено');
+      Object.assign(S.settings, r); render(); refreshTop(); toast('Облікову валюту змінено');
+    });
+    $('#curEntry', root).addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const r = await api('POST', '/api/settings', { entry_currency: b.dataset.v });
+      Object.assign(S.settings, r); refreshTop(); toast('Валюту внесення змінено');
     });
     $('#catsSet', root).addEventListener('click', () => manageCategories());
     $('#theme', root).addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; ls.set('theme', b.dataset.v); applyTheme(); $$('#theme button', root).forEach((x) => x.classList.toggle('active', x === b)); });

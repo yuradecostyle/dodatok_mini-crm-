@@ -2,18 +2,21 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasMoney;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Settlement extends Model
 {
+    use HasMoney;
+
     protected $guarded = ['id', 'created_at', 'updated_at', 'notified_on'];
 
     protected $hidden = ['notified_on'];
 
     protected function casts(): array
     {
-        return ['amount' => 'float', 'closed' => 'boolean', 'date' => 'date:Y-m-d', 'due_date' => 'date:Y-m-d'];
+        return $this->moneyCasts() + ['amount' => 'float', 'closed' => 'boolean', 'date' => 'date:Y-m-d', 'due_date' => 'date:Y-m-d'];
     }
 
     public function payments(): HasMany

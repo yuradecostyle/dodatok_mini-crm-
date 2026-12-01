@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasMoney;
 use Illuminate\Database\Eloquent\Model;
 
 class Lead extends Model
 {
+    use HasMoney;
+
     public const STATUSES = ['new', 'work', 'offer', 'won', 'lost'];
 
     protected $guarded = ['id', 'created_at', 'updated_at', 'notified_on'];
@@ -14,7 +17,7 @@ class Lead extends Model
 
     protected function casts(): array
     {
-        return ['source_id' => 'integer', 'amount' => 'float', 'date' => 'date:Y-m-d', 'next_date' => 'date:Y-m-d'];
+        return $this->moneyCasts() + ['source_id' => 'integer', 'amount' => 'float', 'date' => 'date:Y-m-d', 'next_date' => 'date:Y-m-d'];
     }
 
     protected static function booted(): void

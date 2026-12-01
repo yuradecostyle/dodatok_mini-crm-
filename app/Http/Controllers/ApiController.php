@@ -13,6 +13,7 @@ use App\Models\Source;
 use App\Models\Task;
 use App\Models\Transaction;
 use App\Models\Utility;
+use App\Services\Fx;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -30,6 +31,7 @@ class ApiController extends Controller
                 'request' => 'nullable|string|max:5000',
                 'source_id' => 'nullable|integer|exists:sources,id',
                 'status' => ['required', Rule::in(Lead::STATUSES)],
+                'currency' => ['nullable', Rule::in(Fx::CODES)],
                 'amount' => 'nullable|numeric|min:0',
                 'date' => 'required|date_format:Y-m-d',
                 'next_date' => $date,
@@ -91,6 +93,7 @@ class ApiController extends Controller
                 'category' => 'nullable|string|max:60',
                 'counterparty' => 'nullable|string|max:255',
                 'title' => 'required|string|max:255',
+                'currency' => ['nullable', Rule::in(Fx::CODES)],
                 'amount' => 'required|numeric|min:0',
                 'date' => $date,
                 'due_date' => $date,
@@ -114,6 +117,7 @@ class ApiController extends Controller
                 'scope' => ['nullable', Rule::in(Transaction::SCOPES)],
                 'kind' => ['required', Rule::in(Transaction::KINDS)],
                 'category' => 'required|string|max:60',
+                'currency' => ['nullable', Rule::in(Fx::CODES)],
                 'amount' => 'required|numeric|gt:0',
                 'date' => 'required|date_format:Y-m-d',
                 'counterparty' => 'nullable|string|max:255',
@@ -137,7 +141,8 @@ class ApiController extends Controller
     public function state()
     {
         return [
-            'settings' => ['currency' => Setting::get('currency', 'UAH')],
+            'settings' => ['currency' => Setting::get('currency', 'USD'), 'entry_currency' => Setting::get('entry_currency', 'UAH')],
+            'fx' => Fx::today(),
             'categories' => Category::orderBy('scope')->orderBy('position')->orderBy('id')->get(),
             'counterparties' => Counterparty::orderBy('name')->get(),
             'sources' => Source::orderBy('position')->orderBy('id')->get(),
@@ -153,10 +158,15 @@ class ApiController extends Controller
 
     public function settings(Request $request)
     {
-        $data = $request->validate(['currency' => ['required', Rule::in(['UAH', 'USD', 'EUR'])]]);
-        Setting::put('currency', $data['currency']);
+        $data = $request->validate([
+            'currency' => ['sometimes', Rule::in(Fx::CODES)],
+            'entry_currency' => ['sometimes', Rule::in(Fx::CODES)],
+        ]);
+        foreach ($data as $k => $v) {
+            Setting::put($k, $v);
+        }
 
-        return ['currency' => $data['currency']];
+        return ['currency' => Setting::get('currency', 'USD'), 'entry_currency' => Setting::get('entry_currency', 'UAH')];
     }
 
     public function store(Request $request, string $resource)
