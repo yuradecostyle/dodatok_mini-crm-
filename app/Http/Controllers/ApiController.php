@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Category;
 use App\Models\Counterparty;
 use App\Models\Lead;
 use App\Models\Project;
+use App\Models\Routine;
+use App\Models\Setting;
 use App\Models\Settlement;
 use App\Models\Source;
 use App\Models\Task;
@@ -32,6 +35,11 @@ class ApiController extends Controller
                 'next_date' => $date,
                 'note' => 'nullable|string|max:5000',
             ]],
+            'categories' => [Category::class, [
+                'scope' => ['required', Rule::in(Category::SCOPES)],
+                'name' => 'required|string|max:60',
+                'position' => 'nullable|integer',
+            ]],
             'counterparties' => [Counterparty::class, [
                 'name' => 'required|string|max:255',
                 'type' => ['required', Rule::in(Counterparty::TYPES)],
@@ -53,12 +61,25 @@ class ApiController extends Controller
                 'due_date' => $date,
                 'lead_id' => 'nullable|integer|exists:leads,id',
             ]],
+            'routines' => [Routine::class, [
+                'title' => 'required|string|max:255',
+                'weekdays' => ['required', 'regex:/^[1-7](,[1-7]){0,6}$/'],
+                'time' => ['nullable', 'regex:/^\d{2}:\d{2}$/'],
+                'duration' => 'nullable|integer|min:5|max:1440',
+                'remind_minutes' => 'nullable|integer|min:0|max:10080',
+                'priority' => ['required', Rule::in(['low', 'mid', 'high'])],
+                'project_id' => 'nullable|integer|exists:projects,id',
+                'note' => 'nullable|string|max:5000',
+                'start_date' => 'required|date_format:Y-m-d',
+                'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+            ]],
             'tasks' => [Task::class, [
                 'project_id' => 'nullable|integer|exists:projects,id',
                 'title' => 'required|string|max:255',
                 'note' => 'nullable|string|max:5000',
                 'date' => $date,
                 'time' => ['nullable', 'regex:/^\d{2}:\d{2}$/'],
+                'duration' => 'nullable|integer|min:5|max:1440',
                 'priority' => ['required', Rule::in(['low', 'mid', 'high'])],
                 'done' => 'boolean',
                 'remind_minutes' => 'nullable|integer|min:0|max:10080',
@@ -66,7 +87,9 @@ class ApiController extends Controller
             ]],
             'settlements' => [Settlement::class, [
                 'direction' => ['required', Rule::in(['payable', 'receivable'])],
-                'counterparty' => 'required|string|max:255',
+                'scope' => ['nullable', Rule::in(Transaction::SCOPES)],
+                'category' => 'nullable|string|max:60',
+                'counterparty' => 'nullable|string|max:255',
                 'title' => 'required|string|max:255',
                 'amount' => 'required|numeric|min:0',
                 'date' => $date,
@@ -95,6 +118,7 @@ class ApiController extends Controller
                 'date' => 'required|date_format:Y-m-d',
                 'counterparty' => 'nullable|string|max:255',
                 'note' => 'nullable|string|max:5000',
+                'recurring' => 'boolean',
                 'settlement_id' => 'nullable|integer|exists:settlements,id',
                 'project_id' => 'nullable|integer|exists:projects,id',
             ]],
@@ -113,15 +137,26 @@ class ApiController extends Controller
     public function state()
     {
         return [
+            'settings' => ['currency' => Setting::get('currency', 'UAH')],
+            'categories' => Category::orderBy('scope')->orderBy('position')->orderBy('id')->get(),
             'counterparties' => Counterparty::orderBy('name')->get(),
             'sources' => Source::orderBy('position')->orderBy('id')->get(),
             'leads' => Lead::orderByDesc('date')->orderByDesc('id')->get(),
             'projects' => Project::orderBy('status')->orderByDesc('id')->get(),
+            'routines' => Routine::orderBy('time')->orderBy('id')->get(),
             'tasks' => Task::orderBy('position')->orderBy('id')->get(),
             'settlements' => Settlement::orderByDesc('id')->get(),
             'utilities' => Utility::orderByDesc('period')->orderBy('service')->get(),
             'transactions' => Transaction::orderByDesc('date')->orderByDesc('id')->get(),
         ];
+    }
+
+    public function settings(Request $request)
+    {
+        $data = $request->validate(['currency' => ['required', Rule::in(['UAH', 'USD', 'EUR'])]]);
+        Setting::put('currency', $data['currency']);
+
+        return ['currency' => $data['currency']];
     }
 
     public function store(Request $request, string $resource)

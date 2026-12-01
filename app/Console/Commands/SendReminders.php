@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Lead;
+use App\Models\Setting;
 use App\Models\Settlement;
 use App\Models\Task;
 use App\Models\Utility;
@@ -75,11 +76,12 @@ class SendReminders extends Command
                         return;
                     }
                     $left = number_format($s->amount - $paid, 0, ',', ' ');
+                    $cur = ['UAH' => '₴', 'USD' => '$', 'EUR' => '€'][Setting::get('currency', 'UAH')] ?? '₴';
                     $sent += Push::send([
-                        'title' => ($s->direction === 'payable' ? '💸 Оплатити: ' : '💰 Отримати від: ').$s->counterparty,
-                        'body' => $s->title.' · залишок '.$left.' ₴',
+                        'title' => ($s->direction === 'payable' ? '💸 Оплатити: ' : '💰 Отримати: ').($s->counterparty ?: $s->title),
+                        'body' => $s->title.' · залишок '.$left.' '.$cur,
                         'tag' => 'settlement-'.$s->id,
-                        'url' => '/?tab=finance&sub=settlements',
+                        'url' => '/?tab=finance&sub=due',
                     ]) > 0 ? 1 : 0;
                     $s->notified_on = $today;
                     $s->saveQuietly();
@@ -90,9 +92,9 @@ class SendReminders extends Command
                 ->get()->each(function (Utility $u) use ($today, &$sent) {
                     $sent += Push::send([
                         'title' => '🏠 Сплатити: '.$u->service,
-                        'body' => 'За '.$u->period.' · '.number_format($u->amount, 2, ',', ' ').' ₴',
+                        'body' => 'За '.$u->period.' · '.number_format($u->amount, 2, ',', ' ').' '.(['UAH' => '₴', 'USD' => '$', 'EUR' => '€'][Setting::get('currency', 'UAH')] ?? '₴'),
                         'tag' => 'utility-'.$u->id,
-                        'url' => '/?tab=finance&sub=utilities',
+                        'url' => '/?tab=finance&sub=due',
                     ]) > 0 ? 1 : 0;
                     $u->notified_on = $today;
                     $u->saveQuietly();

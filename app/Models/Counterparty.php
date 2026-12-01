@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Counterparty extends Model
 {
-    public const TYPES = ['supplier', 'client', 'investor', 'other'];
+    public const TYPES = ['supplier', 'client', 'investor', 'employee', 'other'];
 
     protected $guarded = ['id', 'created_at', 'updated_at'];
 

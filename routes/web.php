@@ -23,6 +23,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/state', [ApiController::class, 'state']);
         Route::get('/export', [ApiController::class, 'export']);
         Route::post('/tasks/bulk', [ApiController::class, 'bulkTasks']);
+        Route::post('/settings', [ApiController::class, 'settings']);
         Route::post('/account/password', [AuthController::class, 'password']);
 
         Route::get('/push/key', [PushController::class, 'key']);
@@ -30,7 +31,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/push/unsubscribe', [PushController::class, 'unsubscribe']);
         Route::post('/push/test', [PushController::class, 'test']);
 
-        $res = 'counterparties|sources|leads|projects|tasks|settlements|utilities|transactions';
+        $res = 'routines|categories|counterparties|sources|leads|projects|tasks|settlements|utilities|transactions';
         Route::post('/{resource}', [ApiController::class, 'store'])->where('resource', $res);
         Route::put('/{resource}/{id}', [ApiController::class, 'update'])->where('resource', $res)->whereNumber('id');
         Route::delete('/{resource}/{id}', [ApiController::class, 'destroy'])->where('resource', $res)->whereNumber('id');

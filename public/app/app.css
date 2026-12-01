@@ -350,3 +350,30 @@ img { max-width: 100%; }
 .sugg button small { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
 .sugg button:active { background: var(--accent-soft); }
 .sugg-new { padding: 10px 13px; font-size: 13px; color: var(--accent); font-weight: 700; background: var(--accent-soft); }
+
+/* ---------- Фільтри завдань ---------- */
+.chip.warn:not(.active) { border-color: var(--red); color: var(--red); }
+
+/* ---------- Шкала зайнятості дня ---------- */
+.tl-card { padding: 14px 12px; }
+.tl-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; margin: 0 2px 12px; }
+.tl-sum b { font-weight: 800; }
+.tl { position: relative; }
+.tl-h { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); cursor: pointer; }
+.tl-h span { position: absolute; left: 0; top: -9px; font-size: 11px; font-weight: 700; color: var(--muted); background: var(--surface); padding-right: 4px; }
+.tl-h i { position: absolute; left: 56px; top: 14px; font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--green); opacity: 0; transition: opacity .15s; }
+.tl-h:hover i, .tl-h:active i { opacity: 1; }
+.tl-h:active { background: var(--green-soft); }
+.tl-b { position: absolute; z-index: 2; border-radius: 10px; padding: 4px 8px; overflow: hidden; cursor: pointer; background: var(--accent-soft); border-left: 4px solid var(--accent); display: flex; flex-direction: column; justify-content: center; }
+.tl-b b { font-size: 12.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-b small { font-size: 11px; color: var(--muted); font-weight: 700; }
+.tl-b.p-high { background: var(--red-soft); border-left-color: var(--red); }
+.tl-b.p-mid { background: var(--amber-soft); border-left-color: var(--amber); }
+.tl-b.done { opacity: .45; }
+.tl-b.done b { text-decoration: line-through; }
+.tl-now { position: absolute; left: 44px; right: 0; height: 2px; background: var(--red); z-index: 3; }
+.tl-now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+
+/* ---------- Дні тижня ---------- */
+.tog.days button { flex: 1 0 12%; padding: 10px 2px; }
+.seg button { font-size: 13px; }

@@ -21,7 +21,9 @@ class Task extends Model
             'remind_at' => 'datetime:Y-m-d\TH:i',
             'notified_at' => 'datetime',
             'remind_minutes' => 'integer',
+            'duration' => 'integer',
             'project_id' => 'integer',
+            'routine_id' => 'integer',
             'position' => 'integer',
         ];
     }

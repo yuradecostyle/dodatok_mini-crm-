@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Transaction extends Model
 {
-    public const SCOPES = ['production', 'home', 'personal'];
+    public const SCOPES = ['personal', 'production', 'showroom', 'salary', 'home'];
     public const KINDS = ['regular', 'supplier', 'client', 'investment', 'utility'];
 
     protected $guarded = ['id', 'created_at', 'updated_at'];
@@ -14,7 +14,7 @@ class Transaction extends Model
     protected function casts(): array
     {
         return [
-            'amount' => 'float', 'date' => 'date:Y-m-d',
+            'amount' => 'float', 'date' => 'date:Y-m-d', 'recurring' => 'boolean',
             'settlement_id' => 'integer', 'utility_id' => 'integer', 'project_id' => 'integer',
         ];
     }
