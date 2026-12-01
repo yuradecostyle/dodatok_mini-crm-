@@ -386,3 +386,24 @@ img { max-width: 100%; }
 #sf .adv { display: none; }
 #sf.show-adv .adv { display: block; }
 #sf.show-adv .frow.adv { display: grid; }
+
+/* ---------- Воронка лідів ---------- */
+.funnel .fun-row { position: relative; display: block; width: 100%; border: 0; background: var(--surface-2); border-radius: 12px; padding: 0; margin-bottom: 6px; text-align: left; overflow: hidden; min-height: 46px; }
+.funnel .fun-row.active { box-shadow: 0 0 0 2px var(--ink); }
+.funnel .fun-bar { position: absolute; left: 0; top: 0; bottom: 0; opacity: .2; border-radius: 12px; transition: width .3s; }
+.funnel .fun-txt { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px; font-size: 13.5px; }
+.funnel .fun-txt span { color: var(--ink-2); font-weight: 600; text-align: right; }
+.funnel .fun-txt i { font-style: normal; color: var(--muted); }
+.funnel .fun-row.lost { background: var(--red-soft); }
+.mx-wrap { overflow-x: auto; margin: 0 -4px; }
+.mx { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mx th { font-size: 11px; color: var(--muted); font-weight: 800; padding: 6px 4px; text-align: center; white-space: nowrap; }
+.mx th:first-child, .mx td:first-child { text-align: left; }
+.mx td { padding: 6px 4px; text-align: center; border-top: 1px solid var(--line); white-space: nowrap; }
+.mx tr.sel td { background: var(--accent-soft); }
+.mx tr.tot td { font-weight: 800; }
+.mx .link { font-size: 12.5px; text-align: left; }
+.mx-n { border: 0; min-width: 28px; padding: 4px 6px; border-radius: 8px; font-weight: 800; background: var(--accent-soft); color: var(--accent); }
+.mx-n.st-work, .mx-n.st-offer { background: var(--amber-soft); color: var(--amber); }
+.mx-n.st-won { background: var(--green-soft); color: var(--green); }
+.mx-n.st-lost { background: var(--red-soft); color: var(--red); }

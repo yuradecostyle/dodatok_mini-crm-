@@ -158,7 +158,7 @@ const ui = {
   utilMonth: monthKey(), setDir: 'payable', showClosed: false,
   taskView: ({ inbox: 'list' })[ls.get('taskView', 'day')] || ls.get('taskView', 'day'), taskDate: today(),
   projFilter: 'active', projectId: null, showDone: false,
-  leadStatus: 'all', leadQuery: ''
+  leadStatus: 'all', leadQuery: '', leadSource: 'all', leadView: 'list'
 };
 const TITLES = { home: 'Завдання', finance: 'Фінанси', planner: 'Планер', projects: 'Проєкти', leads: 'Ліди' };
 
@@ -1540,33 +1540,66 @@ function leadHtml(x) {
   </div>`;
 }
 
+/* ---------- Ліди: фільтри за каналами й воронка етапів ---------- */
+const FUNNEL = ['new', 'work', 'offer', 'won'];
+const srcKey = (x) => (x.source_id && byId('sources', x.source_id) ? String(x.source_id) : 'none');
+
 function renderLeads(v) {
-  const counts = Object.fromEntries(Object.keys(LEAD_STATUS).map((k) => [k, S.leads.filter((x) => x.status === k).length]));
-  let list = S.leads.slice();
+  const src = ui.leadSource;
+  const bySrc = src === 'all' ? S.leads : S.leads.filter((x) => srcKey(x) === src);
+  const counts = Object.fromEntries(Object.keys(LEAD_STATUS).map((k) => [k, bySrc.filter((x) => x.status === k).length]));
+  const sums = Object.fromEntries(Object.keys(LEAD_STATUS).map((k) => [k, sum(bySrc.filter((x) => x.status === k).map(B))]));
+  let list = bySrc.slice();
   if (ui.leadStatus !== 'all') list = list.filter((x) => x.status === ui.leadStatus);
   if (ui.leadQuery) { const q = ui.leadQuery.toLowerCase(); list = list.filter((x) => [x.name, x.contact, x.request, x.note].join(' ').toLowerCase().includes(q)); }
-  const groups = [...S.sources.map((s) => ({ s, xs: S.leads.filter((x) => x.source_id === s.id) }))];
-  const none = S.leads.filter((x) => !srcOf(x));
-  if (none.length) groups.push({ s: null, xs: none });
-  const srcStats = groups.map(({ s, xs }) => ({ s, n: xs.length, won: xs.filter((x) => x.status === 'won').length, sum: sum(xs.filter((x) => x.status === 'won').map(B)) }));
-  const maxN = Math.max(...srcStats.map((x) => x.n), 1);
-  const pipeline = sum(S.leads.filter((x) => ['new', 'work', 'offer'].includes(x.status)).map(B));
-  const closed = counts.won + counts.lost;
-  v.innerHTML = `
-    <div class="pipe">${Object.entries(LEAD_STATUS).map(([k, s]) => `<button data-ls="${k}" class="${ui.leadStatus === k ? 'active' : ''}"><b>${counts[k]}</b><small>${s.short}</small></button>`).join('')}</div>
-    <div class="grid2" style="margin-bottom:12px">
-      <div class="kpi"><div class="lbl">💼 Потенційно в роботі</div><div class="val">${money(pipeline)}</div></div>
-      <div class="kpi"><div class="lbl">🏆 Конверсія</div><div class="val">${pct(counts.won, closed)}%</div><div class="sub">${counts.won} з ${closed} закритих</div></div>
-    </div>
-    <input class="search" id="leadQ" placeholder="🔍 Пошук за імʼям, запитом, контактом…" value="${esc(ui.leadQuery)}">
-    ${ui.leadStatus !== 'all' ? `<p class="hint">Фільтр: <b>${LEAD_STATUS[ui.leadStatus].label}</b> · <button class="link" data-ls="${ui.leadStatus}">показати всіх</button></p>` : ''}
-    <div class="list">${list.length ? list.map(leadHtml).join('') : '<div class="empty"><div class="e">🎯</div>Лідів поки немає.<br>Натисніть «＋», щоб зафіксувати людину, запит і джерело.</div>'}</div>
-    <div class="card"><h3>📣 Рекламні канали <button class="link right" id="srcManage" style="margin-left:auto">⚙️ Керувати</button></h3>
-      ${srcStats.length ? srcStats.map((x) => `<div class="bar-row"><div class="top"><span>${x.s ? `${chOf(x.s).icon} ${esc(x.s.name)}` : '— без джерела'}</span><span><b>${x.n}</b> <span class="muted small">· успіх ${x.won}${x.sum ? ' · ' + money(x.sum) : ''}</span></span></div><div class="bar"><i style="width:${(x.n / maxN) * 100}%;background:${x.s ? chOf(x.s).color : 'var(--muted)'}"></i></div></div>`).join('') : '<div class="muted small">Каналів ще немає</div>'}
-      <button class="btn sm sec" id="srcAdd" style="margin-top:12px">＋ Додати канал</button></div>`;
-  $('#srcManage', v).addEventListener('click', manageSources);
-  $('#srcAdd', v).addEventListener('click', () => editSource());
+
+  // Канали з кількістю лідів
+  const channels = [...S.sources.map((sc) => ({ key: String(sc.id), s: sc })), ...(S.leads.some((x) => srcKey(x) === 'none') ? [{ key: 'none', s: null }] : [])];
+  const cnt = (key) => S.leads.filter((x) => key === 'all' || srcKey(x) === key).length;
+  const chips = `<div class="chips">${[{ key: 'all', label: 'Усі канали' }, ...channels.map((c) => ({ key: c.key, label: c.s ? `${chOf(c.s).icon} ${c.s.name}` : '— без каналу' }))]
+    .map((c) => `<button class="chip ${src === c.key ? 'active' : ''}" data-lsrc="${c.key}">${esc(c.label)} · ${cnt(c.key)}</button>`).join('')}</div>`;
+
+  // Воронка: скільки дійшло до кожного етапу (етап і всі наступні)
+  const reached = (i) => bySrc.filter((x) => FUNNEL.indexOf(x.status) >= i).length;
+  const top = Math.max(bySrc.filter((x) => x.status !== 'lost').length, 1);
+  const funnel = `<div class="card funnel"><h3>🔻 Воронка${src !== 'all' ? ` · ${esc(src === 'none' ? 'без каналу' : byId('sources', src)?.name || '')}` : ''}<span class="right">${bySrc.length} лідів</span></h3>
+    ${FUNNEL.map((k, i) => {
+      const n = counts[k]; const r = reached(i); const prev = i ? reached(i - 1) : r;
+      return `<button class="fun-row ${ui.leadStatus === k ? 'active' : ''}" data-ls="${k}">
+        <div class="fun-bar" style="width:${Math.max(18, (r / top) * 100)}%;background:${['var(--accent)', 'var(--amber)', 'var(--blue)', 'var(--green)'][i]}"></div>
+        <div class="fun-txt"><b>${LEAD_STATUS[k].label}</b><span>${n} ${n === 1 ? 'клієнт' : 'клієнтів'}${sums[k] ? ' · ' + money(sums[k]) : ''}${i ? ` · <i>${pct(r, prev)}% далі</i>` : ''}</span></div>
+      </button>`;
+    }).join('')}
+    <button class="fun-row lost ${ui.leadStatus === 'lost' ? 'active' : ''}" data-ls="lost"><div class="fun-txt"><b>❌ Відмова</b><span>${counts.lost}${counts.lost ? ' · ' + money(sums.lost) : ''}</span></div></button>
+    <div class="grid2" style="margin-top:10px">
+      <div class="kpi" style="box-shadow:none;background:var(--surface-2)"><div class="lbl">💼 У роботі (потенційно)</div><div class="val" style="font-size:17px">${money(sums.new + sums.work + sums.offer)}</div></div>
+      <div class="kpi" style="box-shadow:none;background:var(--surface-2)"><div class="lbl">🏆 Конверсія</div><div class="val" style="font-size:17px">${pct(counts.won, counts.won + counts.lost)}%</div><div class="sub">${counts.won} з ${counts.won + counts.lost} закритих</div></div>
+    </div></div>`;
+
+  // Таблиця «канал × етап»
+  const stages = Object.keys(LEAD_STATUS);
+  const matrix = channels.length ? `<div class="card"><h3>📊 Канали × етапи <button class="link right" id="srcManage" style="margin-left:auto">⚙️ Канали</button></h3>
+    <div class="mx-wrap"><table class="mx"><thead><tr><th>Канал</th>${stages.map((k) => `<th>${LEAD_STATUS[k].short}</th>`).join('')}<th>Усього</th></tr></thead><tbody>
+    ${channels.map((c) => {
+      const xs = S.leads.filter((x) => srcKey(x) === c.key);
+      return `<tr class="${src === c.key ? 'sel' : ''}"><td><button class="link" data-lsrc="${c.key}">${c.s ? `${chOf(c.s).icon} ${esc(c.s.name)}` : '— без каналу'}</button></td>${stages.map((k) => { const n = xs.filter((x) => x.status === k).length; return `<td>${n ? `<button class="mx-n st-${k}" data-cell="${c.key}|${k}">${n}</button>` : '<span class="muted">·</span>'}</td>`; }).join('')}<td><b>${xs.length}</b></td></tr>`;
+    }).join('')}
+    <tr class="tot"><td>Разом</td>${stages.map((k) => `<td><b>${S.leads.filter((x) => x.status === k).length}</b></td>`).join('')}<td><b>${S.leads.length}</b></td></tr>
+    </tbody></table></div>
+    <button class="btn sm sec" id="srcAdd" style="margin-top:12px">＋ Додати канал</button></div>` : '';
+
+  const filt = [src !== 'all' ? (src === 'none' ? 'без каналу' : byId('sources', src)?.name) : null, ui.leadStatus !== 'all' ? LEAD_STATUS[ui.leadStatus].label : null].filter(Boolean);
+  v.innerHTML = `${chips}${funnel}
+    <input class="search" id="leadQ" placeholder="🔍 Пошук за імʼям, телефоном, запитом…" value="${esc(ui.leadQuery)}">
+    ${filt.length ? `<p class="hint">Фільтр: <b>${esc(filt.join(' · '))}</b> · ${list.length} · <button class="link" id="lClear">скинути</button></p>` : ''}
+    <div class="list">${list.length ? list.map(leadHtml).join('') : '<div class="empty"><div class="e">🎯</div>Лідів за цим фільтром немає.<br>Натисніть «＋», щоб зафіксувати звернення.</div>'}</div>
+    ${matrix}`;
+  $$('[data-lsrc]', v).forEach((b) => b.addEventListener('click', () => { ui.leadSource = ui.leadSource === b.dataset.lsrc && b.closest('table') ? 'all' : b.dataset.lsrc; render(); }));
   $$('[data-ls]', v).forEach((b) => b.addEventListener('click', () => { ui.leadStatus = ui.leadStatus === b.dataset.ls ? 'all' : b.dataset.ls; render(); }));
+  $$('[data-cell]', v).forEach((b) => b.addEventListener('click', () => { const [sk, st] = b.dataset.cell.split('|'); ui.leadSource = sk; ui.leadStatus = st; render(); window.scrollTo(0, 0); }));
+  $('#lClear', v)?.addEventListener('click', () => { ui.leadSource = 'all'; ui.leadStatus = 'all'; ui.leadQuery = ''; render(); });
+  $('#srcManage', v)?.addEventListener('click', manageSources);
+  $('#srcAdd', v)?.addEventListener('click', () => editSource());
   const q = $('#leadQ', v);
   q.addEventListener('input', () => { ui.leadQuery = q.value; const pos = q.selectionStart; render(); const n = $('#leadQ'); n.focus(); n.setSelectionRange(pos, pos); });
 }
@@ -1649,7 +1682,7 @@ function showLead(x) {
 
 function editLead(x, preset = {}) {
   const isNew = !x;
-  const v = x ? { ...x, ...preset } : { source_id: ls.get('lastSource', S.sources[0]?.id || ''), status: 'new', date: today(), currency: entryCur(), ...preset };
+  const v = x ? { ...x, ...preset } : { source_id: ui.leadSource !== 'all' && ui.leadSource !== 'none' ? Number(ui.leadSource) : ls.get('lastSource', S.sources[0]?.id || ''), status: 'new', date: today(), currency: entryCur(), ...preset };
   if (v.source_id && !byId('sources', v.source_id)) v.source_id = S.sources[0]?.id || '';
   openForm({
     title: isNew ? 'Нове звернення' : 'Редагувати ліда', values: v, showAdv: !isNew,
