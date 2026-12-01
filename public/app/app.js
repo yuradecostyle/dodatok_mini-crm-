@@ -402,11 +402,7 @@ const taskSort = (a, b) => (a.done - b.done) || ((a.time || '99').localeCompare(
 
 /* ================= СЬОГОДНІ ================= */
 function renderHome(v) {
-  const t = today(); const mk = monthKey(); const d = new Date();
-  const mtx = S.transactions.filter((x) => inPeriod(x, mk) && operating(x));
-  const inc = sum(mtx.filter((x) => x.type === 'income').map((x) => x.amount));
-  const exp = sum(mtx.filter((x) => x.type === 'expense').map((x) => x.amount));
-  const byScope = (s) => sum(mtx.filter((x) => x.type === 'expense' && x.scope === s).map((x) => x.amount));
+  const t = today(); const d = new Date();
   const todays = S.tasks.filter((x) => x.date === t).sort(taskSort);
   const overdue = S.tasks.filter((x) => !x.done && x.date && x.date < t);
   const done = todays.filter((x) => x.done).length;
@@ -418,20 +414,8 @@ function renderHome(v) {
   const active = S.projects.filter((p) => p.status === 'active').slice(0, 3);
 
   v.innerHTML = `
-    <p class="muted" style="margin:0 2px 12px;font-weight:600">${hello}! ${DOW[d.getDay()][0].toUpperCase() + DOW[d.getDay()].slice(1)}, ${d.getDate()} ${MONTHS_G[d.getMonth()]}</p>
-    <div class="hero" data-go="finance:report" style="cursor:pointer">
-      <div class="lbl">Результат за ${MONTHS[d.getMonth()]}</div>
-      <div class="big">${money(inc - exp, true)}</div>
-      <div class="cols"><div>Доходи<b>${money(inc)}</b></div><div>Витрати<b>${money(exp)}</b></div></div>
-    </div>
-    <div class="grid2">
-      <div class="kpi click" data-go="finance:report"><div class="lbl">🏭 Виробництво</div><div class="val">${money(byScope('production'))}</div><div class="sub">витрати за місяць</div></div>
-      <div class="kpi click" data-go="finance:report"><div class="lbl">🏠 Дім</div><div class="val">${money(byScope('home'))}</div><div class="sub">витрати за місяць</div></div>
-      <div class="kpi click" data-go="finance:settlements"><div class="lbl">📦 Борг постачальникам</div><div class="val">${money(outstanding('payable'))}</div></div>
-      <div class="kpi click" data-go="finance:settlements"><div class="lbl">🤝 Очікую від клієнтів</div><div class="val">${money(outstanding('receivable'))}</div></div>
-    </div>
-
-    <div class="sec"><h2>Справи на сьогодні</h2><button class="link" data-go="planner">Планер →</button></div>
+    <p class="muted" style="margin:0 2px 10px;font-weight:600">${hello}! ${DOW[d.getDay()][0].toUpperCase() + DOW[d.getDay()].slice(1)}, ${d.getDate()} ${MONTHS_G[d.getMonth()]}</p>
+    <div class="sec" style="margin-top:4px"><h2>✅ Справи на сьогодні</h2><button class="link" data-go="planner">Планер →</button></div>
     <div class="card row" style="padding:14px">
       <div class="ring" style="--p:${pct(done, todays.length)}"><span>${pct(done, todays.length)}%</span></div>
       <div class="grow"><b>Виконано ${done} з ${todays.length}</b><div class="small muted">${overdue.length ? `<span style="color:var(--red);font-weight:700">Прострочено: ${overdue.length}</span>` : 'Без прострочених справ'}</div></div>
@@ -462,7 +446,7 @@ function renderFinance(v) {
   const seg = `<div class="seg">${FIN_SUBS.map(([k, l]) => `<button data-sub="${k}" class="${ui.sub === k ? 'active' : ''}">${l}</button>`).join('')}</div>`;
   const body = { ops: finOps, report: finReport, utilities: finUtilities, settlements: finSettlements, invest: finInvest, parties: finParties }[ui.sub]();
   v.innerHTML = seg + body;
-  $$('[data-sub]', v).forEach((b) => b.addEventListener('click', () => { ui.sub = b.dataset.sub; render(); }));
+  $$('[data-sub]', v).forEach((b) => b.addEventListener('click', () => { ui.sub = b.dataset.sub; if (b.dataset.setdir) ui.setDir = b.dataset.setdir; render(); window.scrollTo(0, 0); }));
   $$('[data-nav]', v).forEach((b) => b.addEventListener('click', () => {
     const n = Number(b.dataset.nav);
     if (ui.sub === 'ops') ui.month = shiftMonth(ui.month, n);
@@ -511,15 +495,24 @@ function finOps() {
   let list = S.transactions.filter((x) => inPeriod(x, ui.month));
   const inc = sum(list.filter((x) => x.type === 'income' && operating(x)).map((x) => x.amount));
   const exp = sum(list.filter((x) => x.type === 'expense' && operating(x)).map((x) => x.amount));
+  const byScope = (sc) => sum(list.filter((x) => x.type === 'expense' && x.scope === sc && operating(x)).map((x) => x.amount));
+  const [yy, mm] = ui.month.split('-').map(Number);
   if (ui.finFilter === 'income') list = list.filter((x) => x.type === 'income');
   else if (ui.finFilter !== 'all') list = list.filter((x) => x.type === 'expense' && x.scope === ui.finFilter);
   const groups = {};
   list.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach((x) => (groups[x.date] ||= []).push(x));
   const chips = [['all', 'Усі'], ['production', '🏭 Виробництво'], ['home', '🏠 Дім'], ['personal', '👤 Особисте'], ['income', '⬇️ Доходи']];
   return `${navBar(monthTitle(ui.month))}
+    <div class="hero">
+      <div class="lbl">Результат за ${MONTHS[mm - 1]}${yy !== new Date().getFullYear() ? ' ' + yy : ''}</div>
+      <div class="big">${money(inc - exp, true)}</div>
+      <div class="cols"><div>Доходи<b>${money(inc)}</b></div><div>Витрати<b>${money(exp)}</b></div></div>
+    </div>
     <div class="grid2" style="margin-bottom:12px">
-      <div class="kpi"><div class="lbl">Доходи</div><div class="val plus">+${money(inc)}</div></div>
-      <div class="kpi"><div class="lbl">Витрати</div><div class="val">−${money(exp)}</div></div>
+      <div class="kpi click" data-ff="production"><div class="lbl">🏭 Виробництво</div><div class="val">${money(byScope('production'))}</div><div class="sub">витрати за місяць</div></div>
+      <div class="kpi click" data-ff="home"><div class="lbl">🏠 Дім</div><div class="val">${money(byScope('home'))}</div><div class="sub">витрати за місяць</div></div>
+      <div class="kpi click" data-sub="settlements" data-setdir="payable"><div class="lbl">📦 Борг постачальникам</div><div class="val">${money(outstanding('payable'))}</div></div>
+      <div class="kpi click" data-sub="settlements" data-setdir="receivable"><div class="lbl">🤝 Очікую від клієнтів</div><div class="val">${money(outstanding('receivable'))}</div></div>
     </div>
     <div class="chips">${chips.map(([k, l]) => `<button class="chip ${ui.finFilter === k ? 'active' : ''}" data-ff="${k}">${l}</button>`).join('')}</div>
     ${Object.keys(groups).length ? Object.entries(groups).map(([d, xs]) => `
