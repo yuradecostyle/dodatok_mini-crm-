@@ -1571,20 +1571,51 @@ function renderLeads(v) {
   q.addEventListener('input', () => { ui.leadQuery = q.value; const pos = q.selectionStart; render(); const n = $('#leadQ'); n.focus(); n.setSelectionRange(pos, pos); });
 }
 
+/* Номер у міжнародному форматі (цифри без +): 067… → 38067…, 80… → 380… */
+function phoneDigits(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 10 && d.startsWith('0')) d = '38' + d;
+  else if (d.length === 11 && d.startsWith('80')) d = '3' + d;
+  return d.length >= 9 ? d : '';
+}
+
+/* Звʼязок з лідом: дзвінок і повідомлення у Viber / Telegram / WhatsApp прямо з картки */
 function contactLinks(lead) {
   const c = (lead.contact || '').trim(); if (!c) return '';
-  const phone = /^\+?[\d\s()-]{7,}$/.test(c) ? c.replace(/[^\d+]/g, '') : null;
-  const digits = phone ? phone.replace(/\D/g, '') : '';
+  const digits = /^[+\d\s()-]{7,}$/.test(c) ? phoneDigits(c) : '';
   const user = /^@?[A-Za-z][\w]{3,}$/.test(c) ? c.replace(/^@/, '') : null;
-  const out = [];
-  if (phone) out.push(`<a class="btn sm ghost" href="tel:${esc(phone)}">📞 Подзвонити</a>`);
-  const ch = srcOf(lead)?.channel;
-  if (ch === 'viber' && phone) out.push(`<a class="btn sm ghost" href="viber://chat?number=%2B${digits}">💜 Viber</a>`);
-  if (ch === 'telegram' || (!phone && user)) {
-    if (user) out.push(`<a class="btn sm ghost" href="https://t.me/${esc(user)}" target="_blank" rel="noopener">✈️ Telegram</a>`);
-    else if (phone) out.push(`<a class="btn sm ghost" href="https://t.me/+${digits}" target="_blank" rel="noopener">✈️ Telegram</a>`);
+  if (!digits && !user) return '';
+  const first = (lead.name || '').trim().split(/\s+/)[0];
+  const tpl = `Добрий день${first ? ', ' + first : ''}! Дякую за звернення${lead.request ? ` щодо: ${lead.request.split('\n')[0].slice(0, 120)}` : ''}. `;
+  const btn = (k, label, cls = 'ghost') => `<button type="button" class="btn sm ${cls}" data-msg="${k}">${label}</button>`;
+  return `<div class="card flat" style="padding:12px;margin-bottom:12px">
+      <div class="f" style="margin-bottom:8px"><label>Повідомлення</label><textarea id="leadMsg" style="min-height:70px">${esc(tpl)}</textarea></div>
+      <div class="btns msg-btns" style="margin:0">
+        ${digits ? `<a class="btn sm ghost" href="tel:+${digits}">📞 Подзвонити</a>` : ''}
+        ${digits ? btn('viber', '💜 Viber') : ''}
+        ${btn('telegram', '✈️ Telegram')}
+        ${digits ? btn('whatsapp', '🟢 WhatsApp') : ''}
+      </div>
+      <p class="hint" style="margin:8px 0 0">WhatsApp відкриється з готовим текстом. Для Viber і Telegram текст копіюється — вставте його в чат.</p>
+    </div>`;
+}
+
+/* Відкрити месенджер для ліда; текст — у WhatsApp параметром, для інших — у буфер обміну */
+async function sendLeadMessage(lead, kind, text) {
+  const c = (lead.contact || '').trim();
+  const digits = phoneDigits(c);
+  const user = /^@?[A-Za-z][\w]{3,}$/.test(c) ? c.replace(/^@/, '') : null;
+  const url = {
+    whatsapp: `https://wa.me/${digits}?text=${encodeURIComponent(text)}`,
+    viber: `viber://chat?number=%2B${digits}`,
+    telegram: user ? `https://t.me/${user}` : `https://t.me/+${digits}`
+  }[kind];
+  if (kind !== 'whatsapp' && text) {
+    try { await navigator.clipboard.writeText(text); toast('Текст скопійовано — вставте в чат'); } catch { /* буфер недоступний */ }
   }
-  return out.length ? `<div class="btns" style="margin:0 0 12px">${out.join('')}</div>` : '';
+  if (kind === 'viber') location.href = url; else window.open(url, '_blank', 'noopener');
+  // Перший контакт: новий лід переходить «в роботу»
+  if (lead.status === 'new') update('leads', lead, { status: 'work' }).catch(() => {});
 }
 
 function showLead(x) {
@@ -1612,6 +1643,7 @@ function showLead(x) {
     $('#lProj', root).addEventListener('click', () => { if (proj) { closeAll(); openProject(proj.id); } else editProject(null, { name: x.name, lead_id: x.id, description: x.request }); });
     $('#lTask', root).addEventListener('click', () => editTask(null, { title: `Звʼязатися: ${x.name}`, note: x.request, date: x.next_date || today(), time: '10:00', remind_minutes: 0, priority: 'mid' }));
     $('#lEdit', root).addEventListener('click', () => editLead(x));
+    $$('[data-msg]', root).forEach((b) => b.addEventListener('click', () => sendLeadMessage(x, b.dataset.msg, $('#leadMsg', root)?.value.trim() || '')));
   }, { reopen: () => showLead(byId('leads', x.id)) });
 }
 
