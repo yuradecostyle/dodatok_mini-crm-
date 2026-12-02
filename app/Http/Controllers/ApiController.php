@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Account;
 use App\Models\Category;
 use App\Models\Counterparty;
 use App\Models\Deal;
@@ -13,6 +14,7 @@ use App\Models\Settlement;
 use App\Models\Source;
 use App\Models\Task;
 use App\Models\Transaction;
+use App\Models\Transfer;
 use App\Models\Utility;
 use App\Services\Fx;
 use Illuminate\Http\Request;
@@ -48,6 +50,26 @@ class ApiController extends Controller
                 'amount' => 'nullable|numeric|min:0',
                 'date' => 'required|date_format:Y-m-d',
                 'note' => 'nullable|string|max:5000',
+            ]],
+            'accounts' => [Account::class, [
+                'name' => 'required|string|max:60',
+                'kind' => ['required', Rule::in(Account::KINDS)],
+                'currency' => ['required', Rule::in(Fx::CODES)],
+                'credit_limit' => 'nullable|numeric|min:0',
+                'opening_uah' => 'nullable|numeric',
+                'opening_usd' => 'nullable|numeric',
+                'opening_eur' => 'nullable|numeric',
+                'position' => 'nullable|integer',
+            ]],
+            'transfers' => [Transfer::class, [
+                'from_account_id' => 'nullable|integer|exists:accounts,id|required_without:to_account_id',
+                'to_account_id' => 'nullable|integer|exists:accounts,id',
+                'amount' => 'required|numeric|gt:0',
+                'currency' => ['required', Rule::in(Fx::CODES)],
+                'to_amount' => 'nullable|numeric|gt:0',
+                'to_currency' => ['nullable', Rule::in(Fx::CODES)],
+                'date' => 'required|date_format:Y-m-d',
+                'note' => 'nullable|string|max:255',
             ]],
             'categories' => [Category::class, [
                 'scope' => ['required', Rule::in(Category::SCOPES)],
@@ -99,6 +121,7 @@ class ApiController extends Controller
                 'remind_minutes' => 'nullable|integer|min:0|max:10080',
                 'position' => 'nullable|integer',
                 'deal_id' => 'nullable|integer|exists:deals,id',
+                'counterparty' => 'nullable|string|max:255',
             ]],
             'settlements' => [Settlement::class, [
                 'direction' => ['required', Rule::in(['payable', 'receivable'])],
@@ -139,6 +162,7 @@ class ApiController extends Controller
                 'settlement_id' => 'nullable|integer|exists:settlements,id',
                 'project_id' => 'nullable|integer|exists:projects,id',
                 'deal_id' => 'nullable|integer|exists:deals,id',
+                'account_id' => 'nullable|integer|exists:accounts,id',
             ]],
         ];
     }
@@ -168,6 +192,8 @@ class ApiController extends Controller
             'settlements' => Settlement::orderByDesc('id')->get(),
             'utilities' => Utility::orderByDesc('period')->orderBy('service')->get(),
             'transactions' => Transaction::orderByDesc('date')->orderByDesc('id')->get(),
+            'accounts' => Account::orderBy('position')->orderBy('id')->get(),
+            'transfers' => Transfer::orderByDesc('date')->orderByDesc('id')->get(),
         ];
     }
 

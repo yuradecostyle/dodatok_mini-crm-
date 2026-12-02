@@ -18,7 +18,7 @@ class Transaction extends Model
     {
         return $this->moneyCasts() + [
             'amount' => 'float', 'date' => 'date:Y-m-d', 'recurring' => 'boolean',
-            'settlement_id' => 'integer', 'utility_id' => 'integer', 'project_id' => 'integer', 'deal_id' => 'integer',
+            'settlement_id' => 'integer', 'utility_id' => 'integer', 'project_id' => 'integer', 'deal_id' => 'integer', 'account_id' => 'integer',
         ];
     }
 }

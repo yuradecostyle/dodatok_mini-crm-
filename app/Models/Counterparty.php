@@ -18,6 +18,7 @@ class Counterparty extends Model
                 $old = $c->getOriginal('name');
                 Transaction::where('counterparty', $old)->update(['counterparty' => $c->name]);
                 Settlement::where('counterparty', $old)->update(['counterparty' => $c->name]);
+                Task::where('counterparty', $old)->update(['counterparty' => $c->name]);
             }
         });
     }
