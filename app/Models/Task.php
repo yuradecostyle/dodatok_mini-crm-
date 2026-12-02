@@ -24,6 +24,7 @@ class Task extends Model
             'duration' => 'integer',
             'project_id' => 'integer',
             'routine_id' => 'integer',
+            'deal_id' => 'integer',
             'position' => 'integer',
         ];
     }

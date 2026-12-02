@@ -45,6 +45,12 @@ const LEAD_STATUS = {
   won: { label: 'Успішно', short: 'Успіх', cls: 'green' },
   lost: { label: 'Відмова', short: 'Відмова', cls: 'red' }
 };
+const DEAL_STAGE = {
+  measure: { label: 'Заміри', icon: '📏', cls: '', color: 'var(--accent)' },
+  calc: { label: 'Прорахунок', icon: '🧮', cls: 'amber', color: 'var(--amber)' },
+  sale: { label: 'Продаж', icon: '🤝', cls: 'green', color: 'var(--green)' },
+  lost: { label: 'Відмова', icon: '❌', cls: 'red', color: 'var(--red)' }
+};
 const UTIL = [
   { name: 'Електроенергія', icon: '⚡', unit: 'кВт·год' }, { name: 'Газ', icon: '🔥', unit: 'м³' },
   { name: 'Вода', icon: '💧', unit: 'м³' }, { name: 'Опалення', icon: '♨️', unit: 'Гкал' },
@@ -128,7 +134,7 @@ async function api(method, url, body) {
   return data;
 }
 
-let S = { settings: { currency: 'USD', entry_currency: 'UAH' }, fx: null, categories: [], routines: [], counterparties: [], sources: [], leads: [], projects: [], tasks: [], settlements: [], utilities: [], transactions: [] };
+let S = { settings: { currency: 'USD', entry_currency: 'UAH' }, fx: null, categories: [], routines: [], counterparties: [], sources: [], leads: [], deals: [], projects: [], tasks: [], settlements: [], utilities: [], transactions: [] };
 async function refresh() { S = await api('GET', '/api/state'); render(); }
 async function create(res, data, { reload = false } = {}) {
   const it = await api('POST', `/api/${res}`, data);
@@ -158,7 +164,7 @@ const ui = {
   utilMonth: monthKey(), setDir: 'payable', showClosed: false,
   taskView: ({ inbox: 'list' })[ls.get('taskView', 'day')] || ls.get('taskView', 'day'), taskDate: today(),
   projFilter: 'active', projectId: null, showDone: false,
-  leadStatus: 'all', leadQuery: '', leadSource: 'all', leadView: 'list'
+  leadStatus: 'all', leadQuery: '', leadSource: 'all', leadView: 'list', leadsMode: 'leads', dealStage: 'all', dealQuery: ''
 };
 const TITLES = { home: 'Завдання', finance: 'Фінанси', planner: 'Планер', projects: 'Проєкти', leads: 'Ліди' };
 
@@ -175,7 +181,7 @@ function render() {
   const v = $('#view');
   const proj = ui.tab === 'projects' && ui.projectId ? byId('projects', ui.projectId) : null;
   if (ui.tab === 'projects' && ui.projectId && !proj) ui.projectId = null;
-  $('#title').textContent = proj ? 'Проєкт' : TITLES[ui.tab];
+  $('#title').textContent = proj ? 'Проєкт' : ui.tab === 'leads' && ui.leadsMode === 'deals' ? 'Угоди' : TITLES[ui.tab];
   $('#backBtn').classList.toggle('hidden', !proj);
   ({ home: renderHome, finance: renderFinance, planner: renderPlanner, projects: proj ? () => renderProject(v, proj) : renderProjects, leads: renderLeads })[ui.tab](v);
   bind(v);
@@ -198,6 +204,7 @@ function bind(v) {
   $$('[data-task]', v).forEach((el) => el.addEventListener('click', () => editTask(byId('tasks', el.dataset.task))));
   $$('[data-tx]', v).forEach((el) => el.addEventListener('click', () => editTx(byId('transactions', el.dataset.tx))));
   $$('[data-lead]', v).forEach((el) => el.addEventListener('click', () => showLead(byId('leads', el.dataset.lead))));
+  $$('[data-deal]', v).forEach((el) => el.addEventListener('click', () => showDeal(byId('deals', el.dataset.deal))));
   $$('[data-project]', v).forEach((el) => el.addEventListener('click', () => openProject(el.dataset.project)));
   $$('[data-util]', v).forEach((el) => el.addEventListener('click', () => editUtility(byId('utilities', el.dataset.util))));
   $$('[data-set]', v).forEach((el) => el.addEventListener('click', () => showSettlement(byId('settlements', el.dataset.set))));
@@ -1021,9 +1028,11 @@ function editTx(x, preset = {}) {
     { name: 'category', label: 'Стаття', type: 'select', options: catOptions, dependsOn: ['type', 'scope'], after: NEWCAT },
     { name: 'recurring', label: 'Характер витрати', type: 'toggle', options: { 0: 'Одноразова', 1: '🔁 Постійна (щомісяця)' }, show: (d) => d.type === 'expense' },
     { name: 'counterparty', label: 'Контрагент / кому (для зарплати — працівник)', party: true, placeholder: 'Почніть вводити — підкажу з довідника' },
+    { name: 'deal_id', label: '🤝 Угода', type: 'select', options: dealOptions(), show: (d) => d.type === 'income' || !!v.deal_id },
     { name: 'project_id', label: 'Проєкт', type: 'select', options: projOptions() },
     { name: 'note', label: 'Коментар (на що саме)', placeholder: 'Необовʼязково' }
   ];
+  if (!S.deals.length) fields.splice(fields.findIndex((f) => f.name === 'deal_id'), 1);
   openForm({
     title: isNew ? (v.type === 'income' ? 'Нове надходження' : 'Нова витрата') : 'Операція', fields, values: v,
     onSave: async (d) => {
@@ -1033,6 +1042,7 @@ function editTx(x, preset = {}) {
       const base = x?.kind || preset.kind;
       d.kind = ['supplier', 'client', 'utility'].includes(base) ? base : d.category === 'Інвестиції' || base === 'investment' ? 'investment' : 'regular';
       d.project_id = d.project_id ? Number(d.project_id) : null;
+      if ('deal_id' in d) d.deal_id = d.deal_id ? Number(d.deal_id) : null;
       await ensureParty(d.counterparty, d.scope === 'salary' ? 'employee' : d.kind === 'investment' ? 'investor' : d.type === 'income' ? 'client' : 'supplier');
       if (isNew) { if (preset.settlement_id) d.settlement_id = preset.settlement_id; await create('transactions', d); toast('Збережено'); } else await update('transactions', x, d);
     },
@@ -1171,6 +1181,7 @@ function taskHtml(x, ctx = {}) {
     x.time ? `<span>🕒 ${esc(x.time)}${x.duration ? '–' + fromMin(toMin(x.time) + x.duration) : ''}</span>` : '',
     x.date && (ctx.showDate || late) ? `<span class="pill ${late ? 'red' : 'gray'}">${late ? 'прострочено · ' : ''}${fDate(x.date)}</span>` : '',
     p ? `<span class="pill" style="background:color-mix(in srgb, ${p.color} 15%, transparent);color:${p.color}">${p.emoji || '📁'} ${esc(p.name)}</span>` : '',
+    x.deal_id && !ctx.inDeal && byId('deals', x.deal_id) ? `<span class="pill green">🤝 ${esc(byId('deals', x.deal_id).client)}</span>` : '',
     x.remind_at && !x.done ? `<span class="pill blue">🔔 ${x.date === t ? x.remind_at.slice(11, 16) : fDate(x.remind_at) + ' ' + x.remind_at.slice(11, 16)}</span>` : '',
     x.priority === 'high' ? '<span class="pill red">терміново</span>' : '',
     x.note ? `<span class="ellipsis" style="max-width:100%">${esc(x.note)}</span>` : ''
@@ -1386,6 +1397,7 @@ function editTask(x, preset = {}) {
   const routine = x?.routine_id ? byId('routines', x.routine_id) : null;
   const fields = [
     { name: 'title', label: 'Справа', required: true, placeholder: 'Що потрібно зробити?', mic: true },
+    { name: 'deal_id', label: '🤝 Угода', type: 'select', options: dealOptions(), show: () => !!v.deal_id },
     { name: 'project_id', label: 'Проєкт', type: 'select', options: projOptions() },
     { name: 'date', label: 'Дата', type: 'date', half: true },
     { name: 'time', label: 'Час', type: 'time', half: true },
@@ -1419,6 +1431,7 @@ function editTask(x, preset = {}) {
       const rep = d.repeat; const days = d.days; const until = d.until;
       delete d.repeat; delete d.days; delete d.until;
       d.project_id = d.project_id ? Number(d.project_id) : null;
+      if ('deal_id' in d) d.deal_id = d.deal_id ? Number(d.deal_id) : null;
       d.remind_minutes = d.remind_minutes === null || d.remind_minutes === '' ? null : Number(d.remind_minutes);
       d.duration = d.time ? (d.duration ? Number(d.duration) : 60) : null;
       if (d.remind_minutes !== null) { if (!d.date && (!rep || rep === 'none')) { toast('Для нагадування потрібна дата'); return false; } ensurePushAsked(); }
@@ -1545,6 +1558,13 @@ const FUNNEL = ['new', 'work', 'offer', 'won'];
 const srcKey = (x) => (x.source_id && byId('sources', x.source_id) ? String(x.source_id) : 'none');
 
 function renderLeads(v) {
+  if (ui.leadsMode === 'deals') renderDeals(v); else renderLeadList(v);
+  const open = S.deals.filter((d) => d.stage !== 'sale' && d.stage !== 'lost').length;
+  v.insertAdjacentHTML('afterbegin', `<div class="seg"><button data-lm="leads" class="${ui.leadsMode !== 'deals' ? 'active' : ''}">🎯 Ліди · ${S.leads.length}</button><button data-lm="deals" class="${ui.leadsMode === 'deals' ? 'active' : ''}">🤝 Угоди · ${open}</button></div>`);
+  $$('[data-lm]', v).forEach((b) => b.addEventListener('click', () => { ui.leadsMode = b.dataset.lm; render(); window.scrollTo(0, 0); }));
+}
+
+function renderLeadList(v) {
   const src = ui.leadSource;
   const bySrc = src === 'all' ? S.leads : S.leads.filter((x) => srcKey(x) === src);
   const counts = Object.fromEntries(Object.keys(LEAD_STATUS).map((k) => [k, bySrc.filter((x) => x.status === k).length]));
@@ -1654,7 +1674,7 @@ async function sendLeadMessage(lead, kind, text) {
 function showLead(x) {
   if (!x) return;
   const src = srcOf(x);
-  const proj = S.projects.find((p) => p.lead_id === x.id);
+  const deal = S.deals.find((d) => d.lead_id === x.id);
   openSheet(`
     <h2>${esc(x.name)}</h2>
     <div class="meta">${srcBadge(src)}<span class="pill ${LEAD_STATUS[x.status].cls}">${LEAD_STATUS[x.status].label}</span><span class="pill gray">${fDateY(x.date)}</span>${x.amount ? `<span class="pill green">${moneyC(x.amount, x.currency)}</span>` : ''}${x.next_date ? `<span class="pill amber">📅 контакт ${fDate(x.next_date)}</span>` : ''}</div>
@@ -1662,18 +1682,15 @@ function showLead(x) {
     ${contactLinks(x)}
     <div class="detail">${esc(x.request) || '<span class="muted">Запит не описано</span>'}${x.note ? `\n\n<span class="muted">Нотатки:</span>\n${esc(x.note)}` : ''}</div>
     <div class="f"><label>Етап</label><div class="tog" id="lst">${Object.entries(LEAD_STATUS).map(([k, s]) => `<button type="button" data-v="${k}" class="${x.status === k ? 'active' : ''}" style="font-size:12px;padding:9px 2px">${s.short}</button>`).join('')}</div></div>
-    ${proj ? `<button class="btn" id="lProj">📁 Відкрити проєкт «${esc(proj.name)}»</button>` : '<button class="btn" id="lProj">📁 Створити проєкт для ліда</button>'}
+    ${deal ? `<button class="btn" id="lDeal">🤝 Угода «${esc(deal.title)}» · ${DEAL_STAGE[deal.stage].label}</button>` : '<button class="btn" id="lDeal">🤝 Створити угоду</button>'}
     <div class="btns"><button class="btn ghost" id="lTask">✅ Справа-нагадування</button><button class="btn ghost" id="lEdit">✏️ Редагувати</button></div>
   `, (root) => {
     $('#lst', root).addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       await update('leads', x, { status: b.dataset.v }); refreshTop(); toast(`Етап: ${LEAD_STATUS[x.status].label}`);
-      if (x.status === 'won' && x.amount && confirm(`Створити очікувану оплату ${moneyC(x.amount, x.currency)} від «${x.name}»?`)) {
-        await create('settlements', { direction: 'receivable', counterparty: x.name, title: x.request?.slice(0, 120) || 'Замовлення', amount: x.amount, currency: x.currency || 'UAH', date: today() });
-        toast('Додано в «Розрахунки → Від клієнтів»');
-      }
+      if (x.status === 'won' && !S.deals.some((d) => d.lead_id === x.id) && confirm(`Створити угоду з «${x.name}»?`)) dealFromLead(x);
     });
-    $('#lProj', root).addEventListener('click', () => { if (proj) { closeAll(); openProject(proj.id); } else editProject(null, { name: x.name, lead_id: x.id, description: x.request }); });
+    $('#lDeal', root).addEventListener('click', () => (deal ? showDeal(deal) : dealFromLead(x)));
     $('#lTask', root).addEventListener('click', () => editTask(null, { title: `Звʼязатися: ${x.name}`, note: x.request, date: x.next_date || today(), time: '10:00', remind_minutes: 0, priority: 'mid' }));
     $('#lEdit', root).addEventListener('click', () => editLead(x));
     $$('[data-msg]', root).forEach((b) => b.addEventListener('click', () => sendLeadMessage(x, b.dataset.msg, $('#leadMsg', root)?.value.trim() || '')));
@@ -1708,6 +1725,132 @@ function editLead(x, preset = {}) {
       toast(isNew ? 'Звернення зафіксовано' : 'Збережено');
     },
     onDelete: isNew ? null : () => remove('leads', x)
+  });
+}
+
+/* ================= УГОДИ ================= */
+const dealTx = (d, type) => S.transactions.filter((t) => t.deal_id === d.id && (!type || t.type === type));
+const dealPaid = (d) => sum(dealTx(d, 'income').map(B));
+const dealLeft = (d) => (d.stage === 'sale' && d.amount ? Math.max(0, B(d) - dealPaid(d)) : 0);
+const dealOptions = () => ({ '': '— без угоди —', ...Object.fromEntries(S.deals.filter((d) => d.stage !== 'lost').map((d) => [d.id, `🤝 ${d.client} · ${d.title}`])) });
+
+function dealHtml(x) {
+  const st = DEAL_STAGE[x.stage]; const paid = dealPaid(x); const left = dealLeft(x);
+  const next = S.tasks.filter((t) => t.deal_id === x.id && !t.done && t.date).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))[0];
+  return `<div class="item click" data-deal="${x.id}">
+    <div class="ico" style="background:color-mix(in srgb, ${st.color} 15%, transparent)">${st.icon}</div>
+    <div class="grow"><div class="t">${esc(x.client)}</div><div class="s">${esc(x.title)}</div>
+      <div class="tags"><span class="pill ${st.cls}">${st.label}</span>${next ? `<span class="pill ${next.date < today() ? 'red' : 'gray'}">📅 ${fDate(next.date)}${next.time ? ' ' + next.time : ''}</span>` : ''}${left ? `<span class="pill amber">борг ${money(left)}</span>` : ''}${x.stage === 'sale' && x.amount && !left ? '<span class="pill green">оплачено</span>' : ''}</div></div>
+    <div class="end">${x.amount ? `<div class="amt">${moneyX(x)}</div>` : ''}${paid ? `<div class="s" style="color:var(--green)">+${money(paid)}</div>` : `<div class="s">${fDate(x.date)}</div>`}</div>
+  </div>`;
+}
+
+function renderDeals(v) {
+  const stages = Object.keys(DEAL_STAGE);
+  const cnt = (k) => S.deals.filter((d) => d.stage === k).length;
+  const sumOf = (k) => sum(S.deals.filter((d) => d.stage === k).map(B));
+  let list = S.deals.slice();
+  if (ui.dealStage !== 'all') list = list.filter((d) => d.stage === ui.dealStage);
+  if (ui.dealQuery) { const q = ui.dealQuery.toLowerCase(); list = list.filter((d) => [d.client, d.title, d.contact, d.note].join(' ').toLowerCase().includes(q)); }
+  const debt = sum(S.deals.map(dealLeft));
+  const paid = sum(S.deals.map(dealPaid));
+  v.innerHTML = `
+    <div class="card funnel"><h3>🤝 Етапи угод<span class="right">${S.deals.length} угод</span></h3>
+      ${stages.map((k) => `<button class="fun-row ${k === 'lost' ? 'lost' : ''} ${ui.dealStage === k ? 'active' : ''}" data-ds="${k}">
+        ${k !== 'lost' ? `<div class="fun-bar" style="width:${Math.max(18, (cnt(k) / Math.max(1, ...stages.slice(0, 3).map(cnt))) * 100)}%;background:${DEAL_STAGE[k].color}"></div>` : ''}
+        <div class="fun-txt"><b>${DEAL_STAGE[k].icon} ${DEAL_STAGE[k].label}</b><span>${cnt(k)}${sumOf(k) ? ' · ' + money(sumOf(k)) : ''}</span></div></button>`).join('')}
+      <div class="grid2" style="margin-top:10px">
+        <div class="kpi" style="box-shadow:none;background:var(--surface-2)"><div class="lbl">💰 Отримано по угодах</div><div class="val" style="font-size:17px;color:var(--green)">${money(paid)}</div></div>
+        <div class="kpi" style="box-shadow:none;background:var(--surface-2)"><div class="lbl">⏳ Клієнти винні</div><div class="val" style="font-size:17px;color:${debt ? 'var(--amber)' : 'inherit'}">${money(debt)}</div></div>
+      </div></div>
+    <input class="search" id="dealQ" placeholder="🔍 Пошук: клієнт, що робимо…" value="${esc(ui.dealQuery)}">
+    ${ui.dealStage !== 'all' ? `<p class="hint">Етап: <b>${DEAL_STAGE[ui.dealStage].label}</b> · ${list.length} · <button class="link" id="dClear">усі етапи</button></p>` : ''}
+    <div class="list">${list.length ? list.map(dealHtml).join('') : `<div class="empty"><div class="e">🤝</div>${S.deals.length ? 'За цим фільтром угод немає.' : 'Угод ще немає.<br>Відкрийте ліда → «Створити угоду» або натисніть «＋».'}</div>`}</div>`;
+  $$('[data-ds]', v).forEach((b) => b.addEventListener('click', () => { ui.dealStage = ui.dealStage === b.dataset.ds ? 'all' : b.dataset.ds; render(); }));
+  $('#dClear', v)?.addEventListener('click', () => { ui.dealStage = 'all'; render(); });
+  const q = $('#dealQ', v);
+  q.addEventListener('input', () => { ui.dealQuery = q.value; const pos = q.selectionStart; render(); const n = $('#dealQ'); n.focus(); n.setSelectionRange(pos, pos); });
+}
+
+function dealFromLead(l) {
+  editDeal(null, { lead_id: l.id, client: l.name, contact: l.contact || '', title: (l.request || '').split('\n')[0].slice(0, 120) || 'Замовлення', amount: l.amount || '', currency: l.currency || entryCur() });
+}
+
+function showDeal(x) {
+  if (!x) return;
+  const st = DEAL_STAGE[x.stage];
+  const lead = x.lead_id ? byId('leads', x.lead_id) : null;
+  const inc = dealTx(x, 'income'); const exp = dealTx(x, 'expense');
+  const paid = dealPaid(x); const spent = sum(exp.map(B));
+  const cur = x.currency || 'UAH'; const paidC = sum(inc.map((t) => t['amount_' + cur.toLowerCase()] || 0));
+  const tasks = S.tasks.filter((t) => t.deal_id === x.id).sort((a, b) => (a.done - b.done) || (a.date || '9999').localeCompare(b.date || '9999'));
+  const txs = [...inc, ...exp].sort((a, b) => b.date.localeCompare(a.date));
+  openSheet(`
+    <h2>🤝 ${esc(x.client)}</h2>
+    <div class="meta"><span class="pill ${st.cls}">${st.icon} ${st.label}</span><span class="pill gray">${fDateY(x.date)}</span>${lead ? srcBadge(srcOf(lead)) : ''}</div>
+    <div class="detail"><b>${esc(x.title)}</b>${x.note ? `\n\n${esc(x.note)}` : ''}</div>
+    <div class="f"><label>Етап угоди</label><div class="tog" id="dst">${Object.entries(DEAL_STAGE).map(([k, s]) => `<button type="button" data-v="${k}" class="${x.stage === k ? 'active' : ''}" style="font-size:12px;padding:9px 2px">${s.label}</button>`).join('')}</div></div>
+    <div class="grid2" style="margin-bottom:12px">
+      <div class="kpi" style="box-shadow:none;background:var(--surface-2)"><div class="lbl">Сума угоди</div><div class="val" style="font-size:17px">${x.amount ? moneyC(x.amount, x.currency) : '—'}</div>${x.amount && x.currency !== baseCode() ? `<div class="sub">≈ ${money(B(x))}</div>` : ''}</div>
+      <div class="kpi" style="box-shadow:none;background:var(--surface-2)"><div class="lbl">Отримано</div><div class="val" style="font-size:17px;color:var(--green)">${x.amount ? moneyC(paidC, cur) : money(paid)}</div>${x.amount ? `<div class="sub">${x.amount - paidC > 0.5 ? 'залишок ' + moneyC(x.amount - paidC, cur) : 'оплачено повністю'}</div>` : ''}</div>
+    </div>
+    <div class="btns" style="margin-top:0"><button class="btn" id="dPay">⬇️ Надходження</button><button class="btn ghost" id="dTask">📅 ${x.stage === 'measure' ? 'Замір' : 'Справа'}</button></div>
+    ${contactLinks({ name: x.client, contact: x.contact, request: x.title })}
+    ${tasks.length ? `<h3 style="margin:14px 0 6px">Справи</h3><div class="list">${tasks.map((t) => taskHtml(t, { showDate: true, inDeal: true })).join('')}</div>` : ''}
+    ${txs.length ? `<h3 style="margin:14px 0 6px">Рух коштів${spent ? ` <span class="muted" style="font-weight:600">· витрати ${money(spent)}</span>` : ''}</h3><div class="list">${txs.map((t) => `<div class="item click" data-tx="${t.id}"><div class="ico" style="background:${t.type === 'income' ? 'var(--green-soft)' : 'var(--red-soft)'}">${t.type === 'income' ? '⬇️' : '⬆️'}</div><div class="grow"><div class="t">${esc(t.category)}</div><div class="s">${fDateY(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</div></div><div class="amt ${t.type === 'income' ? 'plus' : ''}">${t.type === 'income' ? '+' : '−'}${moneyX(t)}</div></div>`).join('')}</div>` : ''}
+    <div class="btns">${lead ? '<button class="btn ghost" id="dLead">🎯 Лід</button>' : ''}<button class="btn ghost" id="dExp">⬆️ Витрата</button><button class="btn ghost" id="dEdit">✏️ Редагувати</button></div>
+  `, (root) => {
+    $('#dst', root).addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b || b.dataset.v === x.stage) return;
+      await update('deals', x, { stage: b.dataset.v });
+      if (x.stage === 'sale' && lead && lead.status !== 'won') update('leads', lead, { status: 'won' }).catch(() => {});
+      refreshTop(); toast(`Етап: ${DEAL_STAGE[x.stage].label}`);
+    });
+    $('#dPay', root).addEventListener('click', () => editTx(null, { type: 'income', kind: 'client', deal_id: x.id, counterparty: x.client, currency: x.currency || entryCur(), amount: x.amount && B(x) > paid && !paid ? x.amount : '', note: x.title }));
+    $('#dExp', root).addEventListener('click', () => editTx(null, { type: 'expense', scope: 'production', deal_id: x.id, note: x.title }));
+    $('#dTask', root).addEventListener('click', () => editTask(null, { deal_id: x.id, title: `${x.stage === 'measure' ? 'Замір' : x.stage === 'calc' ? 'Прорахунок' : 'Звʼязатися'}: ${x.client}`, note: [x.title, x.contact].filter(Boolean).join(' · '), date: addDays(today(), 1), time: '10:00', duration: 60, remind_minutes: 60, priority: 'mid' }));
+    $('#dEdit', root).addEventListener('click', () => editDeal(x));
+    $('#dLead', root)?.addEventListener('click', () => showLead(lead));
+    $$('[data-msg]', root).forEach((b) => b.addEventListener('click', () => sendLeadMessage({ name: x.client, contact: x.contact }, b.dataset.msg, $('#leadMsg', root)?.value.trim() || '')));
+    $$('[data-tx]', root).forEach((el) => el.addEventListener('click', () => editTx(byId('transactions', el.dataset.tx))));
+    $$('[data-task]', root).forEach((el) => el.addEventListener('click', () => editTask(byId('tasks', el.dataset.task))));
+    $$('[data-check]', root).forEach((el) => el.addEventListener('click', async (e) => { e.stopPropagation(); await toggleTask(el.dataset.check); refreshTop(); }));
+  }, { reopen: () => showDeal(byId('deals', x.id)) });
+}
+
+function editDeal(x, preset = {}) {
+  const isNew = !x;
+  const v = x ? { ...x, ...preset } : { stage: 'measure', date: today(), currency: entryCur(), ...preset };
+  openForm({
+    title: isNew ? 'Нова угода' : 'Редагувати угоду', values: v,
+    fields: [
+      { name: 'client', label: 'Клієнт', required: true, party: true, placeholder: 'Імʼя клієнта' },
+      { name: 'title', label: 'Що робимо', required: true, mic: true, placeholder: 'Кухня 3 м, шафа-купе…' },
+      { name: 'contact', label: 'Телефон', type: 'tel', placeholder: '+380…' },
+      { name: 'stage', label: 'Етап', type: 'toggle', options: Object.fromEntries(Object.entries(DEAL_STAGE).map(([k, s]) => [k, `${s.icon} ${s.label}`])) },
+      { name: 'amount', label: 'Сума угоди', type: 'number', half: true },
+      { name: 'date', label: 'Дата', type: 'date', required: true, half: true },
+      CUR_FIELD(),
+      { name: 'note', label: 'Нотатки (розміри, побажання, адреса)', type: 'textarea', mic: true }
+    ],
+    onSave: async (d) => {
+      d.amount = d.amount === '' || d.amount == null ? null : Number(d.amount);
+      await ensureParty(d.client, 'client');
+      if (isNew) {
+        if (preset.lead_id) d.lead_id = preset.lead_id;
+        const it = await create('deals', d);
+        const lead = d.lead_id ? byId('leads', d.lead_id) : null;
+        if (lead && ['new', 'work'].includes(lead.status)) update('leads', lead, { status: 'offer' }).catch(() => {});
+        toast('Угоду створено');
+        ui.leadsMode = 'deals'; render();
+        return it;
+      }
+      await update('deals', x, d); toast('Збережено');
+    },
+    onDelete: isNew ? null : async () => {
+      if (!confirm('Видалити угоду? Надходження й справи залишаться без привʼязки.')) throw new Error('cancel');
+      await remove('deals', x, { reload: true });
+    }
   });
 }
 
@@ -1759,14 +1902,16 @@ function fab() {
   }
   if (ui.tab === 'planner') return editTask(null, { date: ui.taskView === 'list' ? today() : ui.taskDate });
   if (ui.tab === 'projects') return ui.projectId ? editTask(null, { project_id: ui.projectId, date: '' }) : editProject();
-  if (ui.tab === 'leads') return editLead();
+  if (ui.tab === 'leads') return ui.leadsMode === 'deals' ? editDeal() : editLead();
   const opts = [
     ['voice', '🎤', 'Справа голосом', () => voiceTask()],
     ['task', '✅', 'Справа', () => editTask(null, ({ today: { date: today() }, overdue: { date: today() }, tomorrow: { date: addDays(today(), 1) }, important: { date: today(), priority: 'high' }, nodate: { date: '' } })[ui.homeFilter])],
     ['routine', '🔁', 'Регулярна справа', () => editRoutine()],
     ['list', '☰', 'Справи списком', () => bulkTasks({ date: ui.homeFilter === 'nodate' ? '' : today() })],
+    ['inc', '⬇️', 'Надходження', () => editTx(null, { type: 'income', kind: 'client' })],
     ['exp', '⬆️', 'Витрата', () => editTx()],
-    ['due', '💸', 'Треба оплатити', () => editSettlement(null, { direction: 'payable' })]
+    ['due', '💸', 'Треба оплатити', () => editSettlement(null, { direction: 'payable' })],
+    ['deal', '🤝', 'Угода', () => editDeal()]
   ];
   openSheet(`<h2>Додати</h2><div class="grid2">${opts.map(([k, i, l]) => `<button class="kpi click" data-add="${k}" style="border:0;text-align:left;display:flex;gap:10px;align-items:center"><span class="ico" style="width:38px;height:38px">${i}</span><b style="font-size:14px">${l}</b></button>`).join('')}</div>`, (root) => {
     $$('[data-add]', root).forEach((b) => b.addEventListener('click', () => { closeAll(); opts.find((o) => o[0] === b.dataset.add)[3](); }));

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\Counterparty;
+use App\Models\Deal;
 use App\Models\Lead;
 use App\Models\Project;
 use App\Models\Routine;
@@ -35,6 +36,17 @@ class ApiController extends Controller
                 'amount' => 'nullable|numeric|min:0',
                 'date' => 'required|date_format:Y-m-d',
                 'next_date' => $date,
+                'note' => 'nullable|string|max:5000',
+            ]],
+            'deals' => [Deal::class, [
+                'lead_id' => 'nullable|integer|exists:leads,id',
+                'title' => 'required|string|max:255',
+                'client' => 'required|string|max:255',
+                'contact' => 'nullable|string|max:255',
+                'stage' => ['required', Rule::in(Deal::STAGES)],
+                'currency' => ['nullable', Rule::in(Fx::CODES)],
+                'amount' => 'nullable|numeric|min:0',
+                'date' => 'required|date_format:Y-m-d',
                 'note' => 'nullable|string|max:5000',
             ]],
             'categories' => [Category::class, [
@@ -86,6 +98,7 @@ class ApiController extends Controller
                 'done' => 'boolean',
                 'remind_minutes' => 'nullable|integer|min:0|max:10080',
                 'position' => 'nullable|integer',
+                'deal_id' => 'nullable|integer|exists:deals,id',
             ]],
             'settlements' => [Settlement::class, [
                 'direction' => ['required', Rule::in(['payable', 'receivable'])],
@@ -125,6 +138,7 @@ class ApiController extends Controller
                 'recurring' => 'boolean',
                 'settlement_id' => 'nullable|integer|exists:settlements,id',
                 'project_id' => 'nullable|integer|exists:projects,id',
+                'deal_id' => 'nullable|integer|exists:deals,id',
             ]],
         ];
     }
@@ -147,6 +161,7 @@ class ApiController extends Controller
             'counterparties' => Counterparty::orderBy('name')->get(),
             'sources' => Source::orderBy('position')->orderBy('id')->get(),
             'leads' => Lead::orderByDesc('date')->orderByDesc('id')->get(),
+            'deals' => Deal::orderByDesc('date')->orderByDesc('id')->get(),
             'projects' => Project::orderBy('status')->orderByDesc('id')->get(),
             'routines' => Routine::orderBy('time')->orderBy('id')->get(),
             'tasks' => Task::orderBy('position')->orderBy('id')->get(),

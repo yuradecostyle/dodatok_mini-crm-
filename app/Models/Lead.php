@@ -27,5 +27,6 @@ class Lead extends Model
                 $lead->notified_on = null;
             }
         });
+        static::deleting(fn (Lead $lead) => Deal::where('lead_id', $lead->id)->update(['lead_id' => null]));
     }
 }
